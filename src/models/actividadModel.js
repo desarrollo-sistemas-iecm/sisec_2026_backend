@@ -253,10 +253,15 @@ export const getDashboardMetrics = async (idsede, filtros = {}) => {
           ISNULL(SUM(CASE WHEN ae.id_estado = 3 THEN 1 ELSE 0 END), 0) AS finalizadas,
           ISNULL(SUM(CASE WHEN ae.id_estado IN (2, 3) THEN 1 ELSE 0 END), 0) AS total_capturadas,
           ISNULL(SUM(CASE WHEN ae.id_estado = 4 THEN 1 ELSE 0 END), 0) AS canceladas,
+          ISNULL(SUM(CASE WHEN ae.folio_accion_educativa IS NOT NULL AND LTRIM(RTRIM(ae.folio_accion_educativa)) <> '' AND LOWER(ae.folio_accion_educativa) NOT LIKE '%sin folio%' THEN 1 ELSE 0 END), 0) AS con_folio,
           (SELECT COUNT(*) FROM encuestas enc 
            INNER JOIN acciones_educativas ae2 ON enc.id_acciones_educativas = ae2.id_acciones_educativas 
            INNER JOIN usuarios u2 ON ae2.id_usuario = u2.id_usuario 
-           WHERE u2.id_distrito = @idsede ${dateFilterEnc}) AS total_encuestas
+           WHERE u2.id_distrito = @idsede ${dateFilterEnc}) AS total_encuestas,
+          (SELECT COUNT(DISTINCT enc.id_acciones_educativas) FROM encuestas enc 
+           INNER JOIN acciones_educativas ae2 ON enc.id_acciones_educativas = ae2.id_acciones_educativas 
+           INNER JOIN usuarios u2 ON ae2.id_usuario = u2.id_usuario 
+           WHERE u2.id_distrito = @idsede ${dateFilterEnc}) AS acciones_con_encuestas
         FROM acciones_educativas ae
         INNER JOIN usuarios u ON ae.id_usuario = u.id_usuario
         WHERE u.id_distrito = @idsede ${dateFilter}
@@ -268,7 +273,9 @@ export const getDashboardMetrics = async (idsede, filtros = {}) => {
       const capturadas = Number(row.capturadas || 0)
       const finalizadas = Number(row.finalizadas || 0)
       const total_capturadas = Number(row.total_capturadas || 0)
+      const con_folio = Number(row.con_folio || 0)
       const total_encuestas = Number(row.total_encuestas || 0)
+      const acciones_con_encuestas = Number(row.acciones_con_encuestas || 0)
 
       return {
         total_acciones,
@@ -276,7 +283,9 @@ export const getDashboardMetrics = async (idsede, filtros = {}) => {
         capturadas,
         finalizadas,
         total_capturadas,
+        con_folio,
         total_encuestas,
+        acciones_con_encuestas,
         actividades_realizadas: total_capturadas,
         actividades_pendientes: sin_capturar
       }

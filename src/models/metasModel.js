@@ -349,44 +349,50 @@ export const dispararRecordatorio = async (id_recordatorio, id_usuario_origen = 
   // 1. Insertar notificación institucional en mensajes_notificaciones
   let notificacionesInsertadas = 0
   try {
-    const notifReq = pool.request()
-    notifReq.input('id_usuario_origen', sql.Int, id_usuario_origen)
-    notifReq.input('titulo', sql.VarChar(120), rec.titulo.slice(0, 120))
-    notifReq.input('mensaje_base', sql.VarChar(300), rec.mensaje.slice(0, 300))
-
     if (idDistritoDestino === 0) {
-      // Disparar a los 33 distritos
-      for (let d = 1; d <= 33; d++) {
+      // Disparar a todas las cuentas distritales activas
+      const distUsersRes = await pool.request().query(`
+        SELECT id_usuario, id_distrito FROM usuarios WHERE id_tipousuario = 1 AND status = 1
+      `)
+
+      for (const u of distUsersRes.recordset) {
         const dReq = pool.request()
         dReq.input('id_usuario_origen', sql.Int, id_usuario_origen)
-        dReq.input('id_distrito_destino', sql.Int, d)
+        dReq.input('id_usuario_destino', sql.Int, u.id_usuario)
+        dReq.input('id_distrito_destino', sql.Int, u.id_distrito)
         dReq.input('titulo', sql.VarChar(120), rec.titulo.slice(0, 120))
         dReq.input('mensaje_base', sql.VarChar(300), rec.mensaje.slice(0, 300))
         await dReq.query(`
           INSERT INTO mensajes_notificaciones (
-            id_usuario_origen, id_distrito_origen, id_tipousuario_destino,
+            id_usuario_origen, id_distrito_origen, id_usuario_destino, id_tipousuario_destino, id_distrito_destino,
             titulo, mensaje_base, estado_solicitud, leido, status, fecha_envio
           ) VALUES (
-            @id_usuario_origen, 0, 1,
-            @titulo, @mensaje_base, 'PENDIENTE', 0, 1, GETDATE()
+            @id_usuario_origen, NULL, @id_usuario_destino, 1, @id_distrito_destino,
+            @titulo, @mensaje_base, 'INFORMATIVA', 0, 1, GETDATE()
           )
         `)
         notificacionesInsertadas++
       }
     } else {
       // Disparar a distrito específico
+      const distUserRes = await pool.request()
+        .input('d', sql.Int, idDistritoDestino)
+        .query('SELECT TOP 1 id_usuario FROM usuarios WHERE id_distrito = @d AND id_tipousuario = 1')
+      const targetUserId = distUserRes.recordset[0]?.id_usuario || null
+
       const dReq = pool.request()
       dReq.input('id_usuario_origen', sql.Int, id_usuario_origen)
+      dReq.input('id_usuario_destino', sql.Int, targetUserId)
       dReq.input('id_distrito_destino', sql.Int, idDistritoDestino)
       dReq.input('titulo', sql.VarChar(120), rec.titulo.slice(0, 120))
       dReq.input('mensaje_base', sql.VarChar(300), rec.mensaje.slice(0, 300))
       await dReq.query(`
         INSERT INTO mensajes_notificaciones (
-          id_usuario_origen, id_distrito_origen, id_tipousuario_destino,
+          id_usuario_origen, id_distrito_origen, id_usuario_destino, id_tipousuario_destino, id_distrito_destino,
           titulo, mensaje_base, estado_solicitud, leido, status, fecha_envio
         ) VALUES (
-          @id_usuario_origen, 0, 1,
-          @titulo, @mensaje_base, 'PENDIENTE', 0, 1, GETDATE()
+          @id_usuario_origen, NULL, @id_usuario_destino, 1, @id_distrito_destino,
+          @titulo, @mensaje_base, 'INFORMATIVA', 0, 1, GETDATE()
         )
       `)
       notificacionesInsertadas = 1
@@ -449,42 +455,60 @@ export const getMetasDashboardStats = async (filtros = {}) => {
     if (!anio) anio = 2027
   }
 
-  // 1. Obtener meta activa
+  // 1. Obtener meta activa (y meta global institucional)
   let metaActual = 4500
+  let globalMeta = 4500
+  let tieneMetaPropia = false
   try {
-    const metaReq = pool.request()
-    metaReq.input('anio', sql.Int, anio)
-
-    let metaQuery = `SELECT meta_anual FROM config_metas_anuales WHERE (anio = @anio OR anio = 2027) AND activo = 1`
-    if (id_distrito !== null && id_distrito > 0) {
-      metaReq.input('distrito', sql.Int, id_distrito)
-      metaQuery += ` AND id_distrito = @distrito`
-    } else {
-      metaQuery += ` AND id_distrito = 0`
+    const globRes = await pool.request()
+      .input('anio', sql.Int, anio)
+      .query(`SELECT TOP 1 meta_anual FROM config_metas_anuales WHERE (anio = @anio OR anio = 2027) AND activo = 1 AND id_distrito = 0 ORDER BY anio DESC`)
+    if (globRes.recordset.length > 0) {
+      globalMeta = Number(globRes.recordset[0].meta_anual || 4500)
+      metaActual = globalMeta
     }
-    metaQuery += ` ORDER BY anio DESC`
 
-    const metaRes = await metaReq.query(metaQuery)
-    if (metaRes.recordset.length > 0) {
-      metaActual = Number(metaRes.recordset[0].meta_anual || 4500)
-    } else if (id_distrito > 0) {
-      // Fallback a meta global si el distrito aún no cuenta con una meta específica
-      const globRes = await pool.request()
+    if (id_distrito !== null && id_distrito > 0) {
+      const distRes = await pool.request()
         .input('anio', sql.Int, anio)
-        .query(`SELECT meta_anual FROM config_metas_anuales WHERE (anio = @anio OR anio = 2027) AND activo = 1 AND id_distrito = 0 ORDER BY anio DESC`)
-      if (globRes.recordset.length > 0) {
-        metaActual = Number(globRes.recordset[0].meta_anual || 4500)
+        .input('distrito', sql.Int, id_distrito)
+        .query(`SELECT TOP 1 meta_anual FROM config_metas_anuales WHERE (anio = @anio OR anio = 2027) AND activo = 1 AND id_distrito = @distrito ORDER BY anio DESC`)
+      if (distRes.recordset.length > 0) {
+        metaActual = Number(distRes.recordset[0].meta_anual || globalMeta)
+        tieneMetaPropia = true
       }
     }
   } catch (err) {
     logger.warn(`[METAS] Advertencia leyendo meta para dashboard: ${err.message}`)
   }
 
-  // 2. Métricas de Acciones (Totales, Sin Capturar, Capturadas, Finalizadas)
+  // 2. Métricas de Acciones (Totales, Sin Capturar, Capturadas, Finalizadas) + Totales Globales Institucionales
   let totalAcciones = 0
   let finalizadas = 0
   let capturadas = 0
   let sinCapturar = 0
+  let globalTotalAcciones = 0
+  let globalFinalizadas = 0
+  let hasNewDbRows = false
+
+  try {
+    const globActRes = await pool.request()
+      .input('anio', sql.Int, anio)
+      .query(`
+        SELECT
+          COUNT(*) AS total,
+          ISNULL(SUM(CASE WHEN ae.id_estado = 3 THEN 1 ELSE 0 END), 0) AS finalizadas
+        FROM acciones_educativas ae
+        WHERE YEAR(ae.fecha_programada) = @anio
+      `)
+    if (globActRes.recordset.length > 0) {
+      globalTotalAcciones = Number(globActRes.recordset[0].total || 0)
+      globalFinalizadas = Number(globActRes.recordset[0].finalizadas || 0)
+      hasNewDbRows = globalTotalAcciones > 0
+    }
+  } catch (err) {
+    logger.warn(`[METAS] Advertencia leyendo totales globales: ${err.message}`)
+  }
 
   const actReq = pool.request()
   actReq.input('anio', sql.Int, anio)
@@ -505,13 +529,13 @@ export const getMetasDashboardStats = async (filtros = {}) => {
 
   try {
     const actRes = await actReq.query(actQuery)
-    if (actRes.recordset.length > 0 && Number(actRes.recordset[0].total || 0) > 0) {
+    if (actRes.recordset.length > 0 && (hasNewDbRows || Number(actRes.recordset[0].total || 0) > 0)) {
       const row = actRes.recordset[0]
       totalAcciones = Number(row.total || 0)
       finalizadas = Number(row.finalizadas || 0)
       capturadas = Number(row.capturadas || 0)
       sinCapturar = Number(row.sin_capturar || 0)
-    } else {
+    } else if (!hasNewDbRows) {
       // Fallback a BD legacy para visualización inmediata si 2027 aún no tiene registros
       try {
         const legPool = await getPool()
@@ -587,7 +611,7 @@ export const getMetasDashboardStats = async (filtros = {}) => {
       }
     }
 
-    if (foundMonths === 0) {
+    if (foundMonths === 0 && !hasNewDbRows) {
       // Fallback desglose mensual legacy
       try {
         const legPool = await getPool()
@@ -625,17 +649,23 @@ export const getMetasDashboardStats = async (filtros = {}) => {
   }
 
   const porcentaje = metaActual > 0 ? Number(((finalizadas / metaActual) * 100).toFixed(2)) : 0
+  const globalPorcentaje = globalMeta > 0 ? Number(((globalFinalizadas / globalMeta) * 100).toFixed(2)) : 0
 
   return {
     anio,
     id_distrito: id_distrito ?? 0,
     meta_actual: metaActual,
+    tiene_meta_propia: tieneMetaPropia,
     total_acciones: totalAcciones,
     finalizadas,
     capturadas,
     sin_capturar: sinCapturar,
     porcentaje,
     semi_circle_pct: Math.min(100, porcentaje),
+    global_meta: globalMeta,
+    global_finalizadas: globalFinalizadas,
+    global_total_acciones: globalTotalAcciones,
+    global_porcentaje: globalPorcentaje,
     desglose_mensual: mesesCompletos
   }
 }

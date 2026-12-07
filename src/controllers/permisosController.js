@@ -56,7 +56,7 @@ export const MODULOS_SISTEMA = [
 ]
 
 // Módulos por defecto según perfil institucional
-export const MODULOS_DEFAULT_DISTRITO = ['programacion', 'captura', 'encuestas', 'reportes']
+export const MODULOS_DEFAULT_DISTRITO = ['dashboard', 'programacion', 'captura', 'encuestas', 'reportes']
 export const MODULOS_DEFAULT_ADMIN = ['dashboard', 'programacion', 'captura', 'encuestas', 'reportes', 'administracion']
 
 /**

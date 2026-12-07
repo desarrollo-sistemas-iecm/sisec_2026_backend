@@ -134,9 +134,17 @@ export const postDispararRecordatorioEndpoint = async (req, res, next) => {
 export const getMetasDashboardStatsEndpoint = async (req, res, next) => {
   try {
     const { anio, id_distrito } = req.query
+    const rol = Number(req.user?.permiso || req.user?.idpermiso || req.user?.id_tipousuario || 1)
+    const userDistrito = Number(req.user?.idsede || req.user?.id_distrito || 1)
+
+    // Cuentas distritales (rol 1): forzar estrictamente su propio distrito
+    const targetDistrito = rol === 1
+      ? userDistrito
+      : (id_distrito !== undefined && id_distrito !== '' ? Number(id_distrito) : null)
+
     const stats = await getMetasDashboardStats({
       anio: anio ? Number(anio) : 2027,
-      id_distrito: id_distrito !== undefined && id_distrito !== '' ? Number(id_distrito) : null
+      id_distrito: targetDistrito
     })
     return res.json({ success: true, data: stats })
   } catch (error) {
