@@ -30,7 +30,7 @@ const buildCriterioFilter = (criterio) => {
  * Permiso filter: el operador (permiso !== 2) sólo ve su propio distrito.
  */
 const buildPermisoFilter = (permiso) => {
-  if (permiso !== 2) return ' AND ti.id_distrito = @idsede'
+  if (Number(permiso) < 2) return ' AND ti.id_distrito = @idsede'
   return ''
 }
 
@@ -330,7 +330,7 @@ export const ejecutarReporte = async (filters) => {
                enc.etiqueta7,
                enc.fecha_alta
         FROM sisecycc2024.dbo.sisec_encuestas enc
-        ${filters.permiso !== 2 ? 'WHERE enc.id_distrito = @idsede' : ''}
+        ${Number(filters.permiso) < 2 ? 'WHERE enc.id_distrito = @idsede' : ''}
         ORDER BY enc.id_distrito, enc.id_encuesta
       `
       const result = await reqEnc.query(sqlQuery)
@@ -762,10 +762,11 @@ export const getReporteAccionesEducativas = async (filters) => {
   const pool = await getNewPool()
   const req = pool.request()
 
-  const whereClauses = ['ae.folio_accion_educativa IS NOT NULL']
+  // Incluir TODAS las acciones educativas del distrito (Sin Capturar, Capturadas, Finalizadas y Canceladas)
+  const whereClauses = ['1=1']
 
-  // Filtro por Distrito / Permiso
-  if (filters.permiso !== 2) {
+  // Filtro por Distrito / Permiso: Operadores (rol 1) aislados estrictamente a su distrito; Admin (2) y Superadmin (3) acceso global
+  if (Number(filters.permiso) < 2) {
     req.input('distritoPermiso', sql.Int, Number(filters.idsede || 1))
     whereClauses.push('(COALESCE(u.id_distrito, 1) = @distritoPermiso)')
   } else if (filters.distrito && Number(filters.distrito) > 0) {
@@ -791,21 +792,40 @@ export const getReporteAccionesEducativas = async (filters) => {
   const query = `
     SELECT 
       ae.id_acciones_educativas,
-      ae.folio_accion_educativa,
+      COALESCE(NULLIF(LTRIM(RTRIM(ae.folio_accion_educativa)), ''), 'Sin folio') AS folio_accion_educativa,
       COALESCE(u.id_distrito, 1) AS id_distrito,
+      CASE WHEN ae.con_convenio = 1 THEN 'SI' ELSE 'NO' END AS con_convenio_texto,
+      COALESCE(cat.clave_accion, '') AS clave_accion,
       COALESCE(cat.nombre_accion, 'Acción Educativa') AS nombre_accion,
-      COALESCE(cat.color, '#6B2D8B') AS color_accion,
-      ae.nombre_institucion,
-      COALESCE(c.modalidad, 0) AS modalidad,
-      CASE WHEN COALESCE(c.modalidad, 0) = 1 THEN 'Virtual' ELSE 'Presencial' END AS modalidad_texto,
-      CONVERT(VARCHAR(10), COALESCE(c.fecha_realizacion_accion, ae.fecha_programada), 120) AS fecha_realizacion,
+      COALESCE(cv.vertiente, 'Sin vertiente') AS vertiente,
+      COALESCE(NULLIF(LTRIM(RTRIM(cat.color)), ''), NULLIF(LTRIM(RTRIM(cv.color)), ''), '#6B2D8B') AS color_accion,
+      COALESCE(cti.descripcion, 'Sin especificar') AS tipo_institucion,
+      COALESCE(ae.nombre_institucion, '') AS nombre_institucion,
+      COALESCE(ae.calle_numero, '') AS calle_numero,
+      COALESCE(ae.colonia, '') AS colonia,
+      COALESCE(cd.demarcacion, 'Sin especificar') AS demarcacion,
+      COALESCE(ae.cp, '') AS cp,
+      NULLIF(LTRIM(RTRIM(ae.grupo_poblacion_atendida)), '') AS grupo_poblacion_atendida,
+      COALESCE(ae.nombre_contacto, '') AS nombre_contacto,
+      COALESCE(ae.telefono_contacto, '') AS telefono_contacto,
+      COALESCE(ae.num_personas_atender, 0) AS num_personas_atender,
+      COALESCE(ae.nombre_cargo_persona_atendera, '') AS nombre_cargo_persona_atendera,
+      CASE WHEN c.id_captura IS NULL THEN -1 ELSE COALESCE(c.modalidad, 0) END AS modalidad,
+      CASE
+        WHEN c.id_captura IS NULL THEN 'Pendiente'
+        WHEN COALESCE(c.modalidad, 0) = 1 THEN 'Virtual'
+        ELSE 'Presencial'
+      END AS modalidad_texto,
+      CONVERT(VARCHAR(10), ae.fecha_programada, 120) AS fecha_programada,
+      CASE WHEN c.fecha_realizacion_accion IS NULL THEN '—' ELSE CONVERT(VARCHAR(10), c.fecha_realizacion_accion, 120) END AS fecha_realizacion,
       COALESCE(c.duracion_hora, ae.hora_programada, '01:00') AS hora_programada,
-      COALESCE(c.duracion_real_actividad, '01:00') AS duracion_real,
+      CASE WHEN c.id_captura IS NULL THEN '—' ELSE COALESCE(c.duracion_real_actividad, '01:00') END AS duracion_real,
       ae.id_estado,
       CASE ae.id_estado
         WHEN 1 THEN 'Sin Capturar'
         WHEN 2 THEN 'Capturada'
         WHEN 3 THEN 'Finalizada'
+        WHEN 4 THEN 'Cancelada'
         ELSE 'Sin Capturar'
       END AS estado_texto,
       -- Población Mujeres (6 grupos)
@@ -824,9 +844,29 @@ export const getReporteAccionesEducativas = async (filters) => {
       COALESCE(c.G_hombres_5, 0) AS h_5,
       COALESCE(c.G_hombres_6, 0) AS h_6,
       (COALESCE(c.G_hombres_1, 0) + COALESCE(c.G_hombres_2, 0) + COALESCE(c.G_hombres_3, 0) + COALESCE(c.G_hombres_4, 0) + COALESCE(c.G_hombres_5, 0) + COALESCE(c.G_hombres_6, 0)) AS total_hombres,
-      -- Otras identidades
+      -- Población Persona No Binaria (6 grupos)
+      COALESCE(c.G_no_binario_1, 0) AS nb_1,
+      COALESCE(c.G_no_binario_2, 0) AS nb_2,
+      COALESCE(c.G_no_binario_3, 0) AS nb_3,
+      COALESCE(c.G_no_binario_4, 0) AS nb_4,
+      COALESCE(c.G_no_binario_5, 0) AS nb_5,
+      COALESCE(c.G_no_binario_6, 0) AS nb_6,
       (COALESCE(c.G_no_binario_1, 0) + COALESCE(c.G_no_binario_2, 0) + COALESCE(c.G_no_binario_3, 0) + COALESCE(c.G_no_binario_4, 0) + COALESCE(c.G_no_binario_5, 0) + COALESCE(c.G_no_binario_6, 0)) AS total_no_binario,
+      -- Población Otro (6 grupos)
+      COALESCE(c.G_otro_1, 0) AS o_1,
+      COALESCE(c.G_otro_2, 0) AS o_2,
+      COALESCE(c.G_otro_3, 0) AS o_3,
+      COALESCE(c.G_otro_4, 0) AS o_4,
+      COALESCE(c.G_otro_5, 0) AS o_5,
+      COALESCE(c.G_otro_6, 0) AS o_6,
       (COALESCE(c.G_otro_1, 0) + COALESCE(c.G_otro_2, 0) + COALESCE(c.G_otro_3, 0) + COALESCE(c.G_otro_4, 0) + COALESCE(c.G_otro_5, 0) + COALESCE(c.G_otro_6, 0)) AS total_otro,
+      -- Población Prefiero No Decirlo (6 grupos)
+      COALESCE(c.G_prefiero_no_decirlo_1, 0) AS pnd_1,
+      COALESCE(c.G_prefiero_no_decirlo_2, 0) AS pnd_2,
+      COALESCE(c.G_prefiero_no_decirlo_3, 0) AS pnd_3,
+      COALESCE(c.G_prefiero_no_decirlo_4, 0) AS pnd_4,
+      COALESCE(c.G_prefiero_no_decirlo_5, 0) AS pnd_5,
+      COALESCE(c.G_prefiero_no_decirlo_6, 0) AS pnd_6,
       (COALESCE(c.G_prefiero_no_decirlo_1, 0) + COALESCE(c.G_prefiero_no_decirlo_2, 0) + COALESCE(c.G_prefiero_no_decirlo_3, 0) + COALESCE(c.G_prefiero_no_decirlo_4, 0) + COALESCE(c.G_prefiero_no_decirlo_5, 0) + COALESCE(c.G_prefiero_no_decirlo_6, 0)) AS total_pnd,
       -- Expediente
       CASE WHEN c.formato_registro_accion_pdf IS NOT NULL THEN 'SI' ELSE 'NO' END AS tiene_registro,
@@ -836,6 +876,9 @@ export const getReporteAccionesEducativas = async (filters) => {
     FROM acciones_educativas ae
     LEFT JOIN usuarios u ON ae.id_usuario = u.id_usuario
     LEFT JOIN cat_acciones cat ON ae.id_accion = cat.id_accion
+    LEFT JOIN cat_vertientes cv ON cat.id_vertiente = cv.id_vertiente
+    LEFT JOIN cat_tipo_institucion cti ON ae.id_tipo_institucion = cti.id_tipo_institucion
+    LEFT JOIN cat_demarcacion cd ON ae.id_demarcacion = cd.id_demarcacion
     LEFT JOIN captura c ON ae.id_acciones_educativas = c.id_acciones_educativas
     WHERE ${whereClauses.join(' AND ')}
     ORDER BY COALESCE(u.id_distrito, 1), ae.id_acciones_educativas DESC
@@ -863,11 +906,12 @@ export const getReporteAccionesEducativas = async (filters) => {
     totalFinalizadas: registros.filter(r => r.id_estado === 3).length,
     totalCapturadas: registros.filter(r => r.id_estado === 2).length,
     totalSinCapturar: registros.filter(r => r.id_estado === 1).length,
+    totalCanceladas: registros.filter(r => r.id_estado === 4).length,
     totalEncuestas: registros.reduce((acc, r) => acc + (r.total_encuestas_sistema || 0), 0)
   }
 
   return {
-    titulo: 'Reporte de Acciones Educativas 2027',
+    titulo: 'Reporte de Acciones Educativas',
     registros,
     resumen
   }
@@ -882,7 +926,7 @@ export const getReporteEncuestas = async (filters) => {
 
   const whereClauses = ['1=1']
 
-  if (filters.permiso !== 2) {
+  if (Number(filters.permiso) < 2) {
     req.input('distritoPermiso', sql.Int, Number(filters.idsede || 1))
     whereClauses.push('(COALESCE(u.id_distrito, 1) = @distritoPermiso)')
   } else if (filters.distrito && Number(filters.distrito) > 0) {
@@ -979,7 +1023,7 @@ export const getReporteHistorico = async (filters) => {
 
   const whereClauses = ['1=1']
 
-  if (filters.permiso !== 2) {
+  if (Number(filters.permiso) < 2) {
     req.input('distritoPermiso', sql.Int, Number(filters.idsede || 1))
     whereClauses.push('(COALESCE(ti.id_distrito, u.idsede, 1) = @distritoPermiso)')
   } else if (filters.distrito && Number(filters.distrito) > 0) {
