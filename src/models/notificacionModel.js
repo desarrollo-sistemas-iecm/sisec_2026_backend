@@ -15,22 +15,48 @@ export const getNotificaciones = async (idsede, idusuario, idpermiso) => {
         id_mensaje AS id,
         estado_solicitud AS tipo,
         titulo,
-        ISNULL(comentario_adicional, mensaje_base) AS mensaje,
+        ISNULL(NULLIF(LTRIM(RTRIM(comentario_adicional)), ''), mensaje_base) AS mensaje,
         ISNULL(id_distrito_origen, 0) AS idsede_origen,
-        ISNULL(id_distrito_origen, 0) AS idsede_destino,
+        ISNULL(id_distrito_destino, 0) AS idsede_destino,
         ISNULL(id_usuario_destino, 0) AS idusuario_destino,
         CASE WHEN leido = 1 THEN 1 ELSE 0 END AS leida,
         CONVERT(VARCHAR(19), fecha_envio, 120) AS fecha_creacion
-      FROM mensajes_notificaciones
-      WHERE 
-        (@idpermiso >= 2)
-        OR
-        (
-          (id_usuario_destino = @idusuario)
-          OR (id_distrito_origen = @idsede)
-          OR (
-            (id_distrito_origen = 0 OR id_distrito_origen IS NULL)
-            AND (id_usuario_destino = 0 OR id_usuario_destino IS NULL)
+      FROM mensajes_notificaciones mn
+      WHERE mn.status = 1
+        AND (
+          (
+            @idpermiso = 1
+            AND (mn.id_usuario_origen IS NULL OR mn.id_usuario_origen <> @idusuario)
+            AND (mn.id_distrito_origen IS NULL OR mn.id_distrito_origen <> @idsede)
+            AND (mn.id_tipousuario_destino IS NULL OR mn.id_tipousuario_destino = 1)
+            AND (
+              mn.id_usuario_destino = @idusuario
+              OR (@idsede > 0 AND mn.id_distrito_destino = @idsede)
+              OR (
+                mn.id_tipousuario_destino = 1
+                AND (mn.id_distrito_destino IS NULL OR mn.id_distrito_destino = 0)
+              )
+            )
+          )
+          OR
+          (
+            @idpermiso = 2
+            AND (mn.id_usuario_origen IS NULL OR mn.id_usuario_origen <> @idusuario)
+            AND (
+              mn.id_tipousuario_destino = 2
+              OR mn.id_usuario_destino = @idusuario
+            )
+            AND ISNULL(mn.id_tipousuario_destino, 0) <> 1
+          )
+          OR
+          (
+            @idpermiso >= 3
+            AND (mn.id_usuario_origen IS NULL OR mn.id_usuario_origen <> @idusuario)
+            AND (
+              mn.id_tipousuario_destino IN (2, 3)
+              OR mn.id_usuario_destino = @idusuario
+            )
+            AND ISNULL(mn.id_tipousuario_destino, 0) <> 1
           )
         )
       ORDER BY fecha_envio DESC
@@ -78,15 +104,50 @@ export const marcarComoLeida = async (id, idsede, idusuario) => {
   } catch (error) {}
 }
 
-export const marcarTodasComoLeidas = async (idsede, idusuario) => {
+export const marcarTodasComoLeidas = async (idsede, idusuario, idpermiso = 1) => {
   try {
     const pool = await getNewPool()
     const request = pool.request()
-    request.input('idusuario', sql.Int, Number(idusuario) || 0)
+    const permisoNum = Number(idpermiso) || 1
+    const sedeNum = Number(idsede) || 0
+    const userNum = Number(idusuario) || 0
+
+    request.input('idsede', sql.Int, sedeNum)
+    request.input('idusuario', sql.Int, userNum)
+    request.input('idpermiso', sql.Int, permisoNum)
+
     await request.query(`
       UPDATE mensajes_notificaciones
-      SET leido = 1, fecha_lectura = GETDATE()
-      WHERE id_usuario_destino = @idusuario
+      SET leido = 1, fecha_lectura = COALESCE(fecha_lectura, GETDATE())
+      WHERE leido = 0
+        AND status = 1
+        AND (
+          (
+            @idpermiso = 1
+            AND (id_usuario_origen IS NULL OR id_usuario_origen <> @idusuario)
+            AND (id_distrito_origen IS NULL OR id_distrito_origen <> @idsede)
+            AND (id_tipousuario_destino IS NULL OR id_tipousuario_destino = 1)
+            AND (
+              id_usuario_destino = @idusuario
+              OR (@idsede > 0 AND id_distrito_destino = @idsede)
+              OR (id_tipousuario_destino = 1 AND (id_distrito_destino IS NULL OR id_distrito_destino = 0))
+            )
+          )
+          OR
+          (
+            @idpermiso = 2
+            AND (id_usuario_origen IS NULL OR id_usuario_origen <> @idusuario)
+            AND (id_tipousuario_destino = 2 OR id_usuario_destino = @idusuario)
+            AND ISNULL(id_tipousuario_destino, 0) <> 1
+          )
+          OR
+          (
+            @idpermiso >= 3
+            AND (id_usuario_origen IS NULL OR id_usuario_origen <> @idusuario)
+            AND (id_tipousuario_destino IN (2, 3) OR id_usuario_destino = @idusuario)
+            AND ISNULL(id_tipousuario_destino, 0) <> 1
+          )
+        )
     `)
   } catch (error) {}
 }
@@ -96,20 +157,48 @@ export const crearNotificacion = async (payload) => {
     const pool = await getNewPool()
     const request = pool.request()
 
-    const tipo = payload.tipo || 'fecha_habilitada'
-    const idsede = Number(payload.idsede_destino ?? payload.idsede_origen ?? 0)
+    const tipoRaw = String(payload.tipo || 'INFORMATIVA').trim()
+    const esSolicitud = tipoRaw === 'solicitud_fecha' || tipoRaw === 'solicitud_archivo' || tipoRaw === 'PENDIENTE'
+    const esAvisoDistrital = tipoRaw === 'fecha_habilitada' || tipoRaw === 'archivo_formatos_actualizado'
 
+    // Inferir destinatario según tipo si no fue provisto explícitamente
+    const idTipoDestino = payload.id_tipousuario_destino != null
+      ? Number(payload.id_tipousuario_destino)
+      : (esSolicitud ? 2 : (esAvisoDistrital ? 1 : 3))
+
+    const rawDistritoOrigen = payload.id_distrito_origen !== undefined
+      ? payload.id_distrito_origen
+      : (esSolicitud ? payload.idsede_origen : null)
+    const idDistritoOrigen = Number(rawDistritoOrigen) > 0 ? Number(rawDistritoOrigen) : null
+
+    const rawDistritoDestino = payload.id_distrito_destino !== undefined
+      ? payload.id_distrito_destino
+      : (esAvisoDistrital ? payload.idsede_destino : null)
+    const idDistritoDestino = Number(rawDistritoDestino) > 0 ? Number(rawDistritoDestino) : null
+
+    const idUsuarioOrigen = Number(payload.id_usuario_origen) > 0 ? Number(payload.id_usuario_origen) : 1
+    const idUsuarioDestino = Number(payload.id_usuario_destino ?? payload.idusuario_destino) > 0
+      ? Number(payload.id_usuario_destino ?? payload.idusuario_destino)
+      : null
+
+    const estadoSolicitud = esSolicitud ? 'PENDIENTE' : 'INFORMATIVA'
+
+    request.input('id_usuario_origen', sql.Int, idUsuarioOrigen)
+    request.input('id_distrito_origen', sql.Int, idDistritoOrigen)
+    request.input('id_usuario_destino', sql.Int, idUsuarioDestino)
+    request.input('id_tipousuario_destino', sql.Int, idTipoDestino)
+    request.input('id_distrito_destino', sql.Int, idDistritoDestino)
     request.input('titulo', sql.VarChar(120), String(payload.titulo || 'Notificación').slice(0, 120))
-    request.input('mensaje', sql.VarChar(500), String(payload.mensaje || '').slice(0, 500))
-    request.input('idsede_origen', sql.Int, idsede)
-    request.input('idusuario_destino', sql.Int, Number(payload.idusuario_destino) || 0)
-    request.input('estado_solicitud', sql.VarChar(50), tipo)
+    request.input('mensaje', sql.VarChar(300), String(payload.mensaje || '').slice(0, 300))
+    request.input('estado_solicitud', sql.VarChar(20), estadoSolicitud)
 
     await request.query(`
       INSERT INTO mensajes_notificaciones (
-        id_distrito_origen, id_usuario_destino, titulo, mensaje_base, estado_solicitud, leido, status, fecha_envio
+        id_usuario_origen, id_distrito_origen, id_usuario_destino, id_tipousuario_destino, id_distrito_destino,
+        titulo, mensaje_base, estado_solicitud, leido, status, fecha_envio
       ) VALUES (
-        @idsede_origen, @idusuario_destino, @titulo, @mensaje, @estado_solicitud, 0, 1, GETDATE()
+        @id_usuario_origen, @id_distrito_origen, @id_usuario_destino, @id_tipousuario_destino, @id_distrito_destino,
+        @titulo, @mensaje, @estado_solicitud, 0, 1, GETDATE()
       )
     `)
   } catch (error) {

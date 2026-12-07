@@ -2,8 +2,10 @@ import { getNotificaciones, marcarComoLeida, marcarTodasComoLeidas, getSolicitud
 
 export const listNotificaciones = async (req, res, next) => {
   try {
-    const idpermiso = Number(req.user.permiso || req.user.idpermiso)
-    const data = await getNotificaciones(req.user.idsede, req.user.idusuario, idpermiso)
+    const idpermiso = Number(req.user.permiso || req.user.idpermiso || req.user.id_tipousuario || 1)
+    const idusuario = Number(req.user.idusuario || req.user.id_usuario || 0)
+    const idsede = Number(req.user.idsede || req.user.id_distrito || 0)
+    const data = await getNotificaciones(idsede, idusuario, idpermiso)
     return res.json({ success: true, data })
   } catch (error) {
     return next(error)
@@ -12,7 +14,9 @@ export const listNotificaciones = async (req, res, next) => {
 
 export const leerNotificacion = async (req, res, next) => {
   try {
-    await marcarComoLeida(Number(req.params.id), req.user.idsede, req.user.idusuario)
+    const idusuario = Number(req.user.idusuario || req.user.id_usuario || 0)
+    const idsede = Number(req.user.idsede || req.user.id_distrito || 0)
+    await marcarComoLeida(Number(req.params.id), idsede, idusuario)
     return res.json({ success: true })
   } catch (error) {
     return next(error)
@@ -21,7 +25,10 @@ export const leerNotificacion = async (req, res, next) => {
 
 export const leerTodasNotificaciones = async (req, res, next) => {
   try {
-    await marcarTodasComoLeidas(req.user.idsede, req.user.idusuario)
+    const idpermiso = Number(req.user.permiso || req.user.idpermiso || req.user.id_tipousuario || 1)
+    const idusuario = Number(req.user.idusuario || req.user.id_usuario || 0)
+    const idsede = Number(req.user.idsede || req.user.id_distrito || 0)
+    await marcarTodasComoLeidas(idsede, idusuario, idpermiso)
     return res.json({ success: true })
   } catch (error) {
     return next(error)

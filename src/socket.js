@@ -59,9 +59,12 @@ export const initSocket = (httpServer) => {
       })
     }
 
-    // Unir a sala privada y a salas por rol
+    // Unir a sala privada y a salas por rol / distrito
     if (uid) socket.join(`usuario_${uid}`)
-    if (Number(permiso) === 1) socket.join('operadores')
+    if (Number(permiso) === 1) {
+      socket.join('operadores')
+      if (Number(idsede) > 0) socket.join(`distrito_${Number(idsede)}`)
+    }
     if (Number(permiso) === 2) socket.join('admins')
     if (Number(permiso) === 3) socket.join('superadmins')
 
