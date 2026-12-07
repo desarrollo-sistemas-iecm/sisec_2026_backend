@@ -109,9 +109,12 @@ export const deleteConfigFechasById = async (id) => {
 
 export const isFechaHabilitada = async (modulo, fechaSeleccionada, idsede = 0) => {
   try {
+    const fechaStr = String(fechaSeleccionada || '').trim().split('T')[0]
+    if (!fechaStr) return false
+
     const pool = await getNewPool()
     const request = pool.request()
-    request.input('fecha', sql.Date, fechaSeleccionada)
+    request.input('fecha', sql.Date, fechaStr)
     request.input('id_distrito', sql.Int, Number(idsede) || 0)
     request.input('modulo', sql.VarChar(50), modulo)
 
@@ -129,17 +132,26 @@ export const isFechaHabilitada = async (modulo, fechaSeleccionada, idsede = 0) =
       return true
     }
 
-    // Regla del Mes Vigente por defecto:
-    if (fechaSeleccionada) {
-      const [yearStr, monthStr] = String(fechaSeleccionada).split('-')
-      const actYear = Number(yearStr)
-      const actMonth = Number(monthStr)
+    // Regla del Mes Vigente (y meses futuros solo para Programación) por defecto:
+    const [yearStr, monthStr] = fechaStr.split('-')
+    const actYear = Number(yearStr)
+    const actMonth = Number(monthStr)
 
-      const now = new Date()
-      const currentYear = now.getFullYear()
-      const currentMonth = now.getMonth() + 1
+    if (actYear && actMonth) {
+      // Usar fecha actual de Ciudad de México
+      const cdmxParts = new Intl.DateTimeFormat('en-CA', {
+        timeZone: 'America/Mexico_City',
+        year: 'numeric',
+        month: '2-digit'
+      }).format(new Date()).split('-')
+      const currentYear = Number(cdmxParts[0])
+      const currentMonth = Number(cdmxParts[1])
 
       if (actYear === currentYear && actMonth === currentMonth) {
+        return true
+      }
+
+      if (modulo === 'programacion' && (actYear > currentYear || (actYear === currentYear && actMonth > currentMonth))) {
         return true
       }
     }

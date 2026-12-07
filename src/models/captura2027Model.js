@@ -52,11 +52,12 @@ export const getCapturaByAccion = async (id_acciones_educativas) => {
   return result.recordset[0] || null
 }
 
-export const getSiguienteFolioAccion = async (id_distrito) => {
+export const getSiguienteFolioAccion = async (id_distrito, anio = null) => {
   const pool = await getNewPool()
   const distNum = Number(id_distrito !== undefined && id_distrito !== null ? id_distrito : 1)
   const distStr = String(distNum).padStart(2, '0')
-  const prefix = distNum === 0 ? 'AE-CEN-2027-F' : `AE-DD${distStr}-2027-F`
+  const year = anio || new Date().getFullYear()
+  const prefix = distNum === 0 ? `AE-CEN-${year}-F` : `AE-DD${distStr}-${year}-F`
 
   const req = pool.request()
   req.input('distrito', sql.Int, distNum)
@@ -197,7 +198,8 @@ export const guardarCapturaInicial = async (id_acciones_educativas, payload, fil
   const fallbackPool = await getPool()
   const formattedDistrito = String(id_distrito || 1).padStart(2, '0')
   const formattedId = String(id_acciones_educativas).padStart(4, '0')
-  const nuevoFolioAccionFallback = `AE-DD${formattedDistrito}-2027-F${formattedId}`
+  const anioFallback = new Date().getFullYear()
+  const nuevoFolioAccionFallback = `AE-DD${formattedDistrito}-${anioFallback}-F${formattedId}`
 
   const durStr = String(payload.duracion_real_actividad || payload.duracion_hora || '01:00')
   const durParts = durStr.split(':')

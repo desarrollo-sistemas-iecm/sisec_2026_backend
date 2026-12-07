@@ -31,9 +31,48 @@ const findFileRecursively = (dir, target) => {
   return null
 }
 
+/**
+ * Valida que una acción educativa pertenezca al distrito del usuario si es operador distrital (rol 1).
+ * Superadmin (3) y Admin (2) tienen acceso global a todos los distritos.
+ */
+export const validarAccesoDistritoAccion = async (idAccion, reqUser) => {
+  const rol = Number(reqUser?.permiso || reqUser?.idpermiso || reqUser?.id_tipousuario || 1)
+  if (rol >= 2) return { permitido: true }
+
+  const userDistrito = Number(reqUser?.idsede !== undefined && reqUser?.idsede !== null ? reqUser.idsede : (reqUser?.id_distrito || 0))
+  const pool = await getNewPool()
+  const reqQ = pool.request()
+  reqQ.input('id', sql.Int, Number(idAccion))
+  const resQ = await reqQ.query(`
+    SELECT ae.id_acciones_educativas, ISNULL(u.id_distrito, 1) AS id_distrito
+    FROM acciones_educativas ae
+    INNER JOIN usuarios u ON ae.id_usuario = u.id_usuario
+    WHERE ae.id_acciones_educativas = @id
+  `)
+
+  if (resQ.recordset.length === 0) {
+    return { permitido: false, notFound: true, message: 'La actividad educativa solicitada no existe.' }
+  }
+
+  const accionDistrito = Number(resQ.recordset[0].id_distrito)
+  if (accionDistrito !== userDistrito) {
+    return {
+      permitido: false,
+      message: `Acceso restringido: Esta actividad pertenece a la Dirección Distrital ${accionDistrito}. Tu cuenta pertenece a la Dirección Distrital ${userDistrito}.`
+    }
+  }
+
+  return { permitido: true, id_distrito: accionDistrito }
+}
+
 export const getCapturaDetailEndpoint = async (req, res, next) => {
   try {
     const { id } = req.params
+    const authCheck = await validarAccesoDistritoAccion(id, req.user)
+    if (!authCheck.permitido) {
+      return res.status(authCheck.notFound ? 404 : 403).json({ success: false, message: authCheck.message })
+    }
+
     const captura = await getCapturaByAccion(id)
     return res.json({ success: true, data: captura })
   } catch (error) {
@@ -45,20 +84,36 @@ export const getCapturaDetailEndpoint = async (req, res, next) => {
 export const postGuardarCapturaEndpoint = async (req, res, next) => {
   try {
     const { id } = req.params
+    const authCheck = await validarAccesoDistritoAccion(id, req.user)
+    if (!authCheck.permitido) {
+      return res.status(authCheck.notFound ? 404 : 403).json({ success: false, message: authCheck.message })
+    }
+
     const userPermiso = Number(req.user?.permiso || req.user?.idpermiso || 1)
     const id_distrito = req.user?.idsede || req.user?.id_distrito || 1
 
-    // Validación de fecha permitida para operadores distritales
-    if (userPermiso === 1) {
-      const fechaCaptura = req.body.fecha_realizacion_accion || req.body.fecha_programada
-      if (fechaCaptura) {
-        const habilitada = await isFechaHabilitada('captura', fechaCaptura, id_distrito)
-        if (!habilitada) {
-          return res.status(403).json({
-            success: false,
-            message: `La actividad con fecha ${fechaCaptura} corresponde a un periodo pasado que se encuentra cerrado. Para registrar o editar actividades de meses anteriores, solicita una habilitación al Administrador.`
-          })
-        }
+    // Validación estricta de mes cerrado en Captura usando la fecha real programada de la acción
+    const poolCheck = await getNewPool()
+    const accionCheckRes = await poolCheck.request()
+      .input('id', sql.Int, Number(id))
+      .query(`
+        SELECT CONVERT(VARCHAR(10), ae.fecha_programada, 120) AS fecha_programada,
+               ISNULL(u.id_distrito, 0) AS id_distrito
+        FROM acciones_educativas ae
+        LEFT JOIN usuarios u ON ae.id_usuario = u.id_usuario
+        WHERE ae.id_acciones_educativas = @id
+      `)
+    const accionRow = accionCheckRes.recordset[0]
+    const fechaReferencia = accionRow?.fecha_programada || req.body.fecha_programada || req.body.fecha_realizacion_accion
+    const distritoReferencia = accionRow?.id_distrito || (userPermiso === 1 ? id_distrito : 0)
+
+    if (fechaReferencia) {
+      const habilitada = await isFechaHabilitada('captura', fechaReferencia, distritoReferencia)
+      if (!habilitada) {
+        return res.status(403).json({
+          success: false,
+          message: `La actividad con fecha ${fechaReferencia} corresponde a un mes pasado que se encuentra cerrado. Para capturar o editar actividades de meses anteriores, se requiere una habilitación activa de Captura.`
+        })
       }
     }
 
@@ -99,6 +154,33 @@ export const postGuardarCapturaEndpoint = async (req, res, next) => {
 export const postFinalizarAccionEndpoint = async (req, res, next) => {
   try {
     const { id } = req.params
+    const authCheck = await validarAccesoDistritoAccion(id, req.user)
+    if (!authCheck.permitido) {
+      return res.status(authCheck.notFound ? 404 : 403).json({ success: false, message: authCheck.message })
+    }
+
+    // Validar que el mes de la acción esté habilitado para Captura
+    const poolCheck = await getNewPool()
+    const accionCheckRes = await poolCheck.request()
+      .input('id', sql.Int, Number(id))
+      .query(`
+        SELECT CONVERT(VARCHAR(10), ae.fecha_programada, 120) AS fecha_programada,
+               ISNULL(u.id_distrito, 0) AS id_distrito
+        FROM acciones_educativas ae
+        LEFT JOIN usuarios u ON ae.id_usuario = u.id_usuario
+        WHERE ae.id_acciones_educativas = @id
+      `)
+    const accionRow = accionCheckRes.recordset[0]
+    if (accionRow?.fecha_programada) {
+      const habilitada = await isFechaHabilitada('captura', accionRow.fecha_programada, accionRow.id_distrito || 0)
+      if (!habilitada) {
+        return res.status(403).json({
+          success: false,
+          message: `La actividad con fecha ${accionRow.fecha_programada} corresponde a un mes cerrado. Se requiere una habilitación activa de Captura para finalizarla.`
+        })
+      }
+    }
+
     const files = req.files || {}
     const encuestaPdf = files.encuesta_satisfaccion_pdf?.[0]?.filename
 
@@ -137,6 +219,11 @@ export const postFinalizarAccionEndpoint = async (req, res, next) => {
 export const postEncuestaAccionEndpoint = async (req, res, next) => {
   try {
     const { id } = req.params
+    const authCheck = await validarAccesoDistritoAccion(id, req.user)
+    if (!authCheck.permitido) {
+      return res.status(authCheck.notFound ? 404 : 403).json({ success: false, message: authCheck.message })
+    }
+
     const id_distrito = req.user?.idsede || req.user?.id_distrito || 1
 
     const {
@@ -260,6 +347,11 @@ export const getEncuestasAccionEndpoint = async (req, res, next) => {
 export const getArchivoCapturaEndpoint = async (req, res, next) => {
   try {
     const { id, tipo } = req.params
+    const authCheck = await validarAccesoDistritoAccion(id, req.user)
+    if (!authCheck.permitido) {
+      return res.status(authCheck.notFound ? 404 : 403).json({ success: false, message: authCheck.message })
+    }
+
     const captura = await getCapturaByAccion(id)
     if (!captura) {
       return res.status(404).json({ success: false, message: 'Expediente no encontrado.' })
