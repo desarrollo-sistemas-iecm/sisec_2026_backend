@@ -46,7 +46,8 @@ export const getSiguienteFolioEncuesta = async (id_acciones_educativas, folioAcc
   if (!folioAccion || folioAccion.toLowerCase().includes('sin folio')) {
     const distStr = String(distNum).padStart(2, '0')
     const actId = String(id_acciones_educativas || 1).padStart(4, '0')
-    folioAccion = `AE-DD${distStr}-2027-F${actId}`
+    const anioCurrent = new Date().getFullYear()
+    folioAccion = `AE-DD${distStr}-${anioCurrent}-F${actId}`
   }
 
   // Transformar prefijo de acción educativa (AE-...) al prefijo de encuesta (EN-...)
@@ -92,7 +93,8 @@ export const registrarEncuesta2027 = async (payload) => {
   if (!folioAccion) {
     const distStr = String(idDistrito).padStart(2, '0')
     const actId = String(payload.id_acciones_educativas).padStart(4, '0')
-    folioAccion = `AE-DD${distStr}-2027-F${actId}`
+    const anioCurrent = new Date().getFullYear()
+    folioAccion = `AE-DD${distStr}-${anioCurrent}-F${actId}`
     try {
       await pool.request()
         .input('id', sql.Int, payload.id_acciones_educativas)

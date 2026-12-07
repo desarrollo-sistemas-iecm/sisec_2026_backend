@@ -12,16 +12,8 @@ export const listConfigFechas = async (req, res, next) => {
     const userSede = Number(req.user.idsede ?? req.user.id_distrito ?? 0)
 
     if (userPermiso === 1) {
-      // Filtrar para obtener solo la aplicable al operador
-      const filtered = []
-      const modulos = ['programacion', 'captura', 'ambos']
-      for (const mod of modulos) {
-        const configsMod = data.filter(d => d.modulo === mod || d.modulo === 'ambos')
-        const specific = configsMod.find(d => Number(d.idsede) === userSede)
-        const global = configsMod.find(d => Number(d.idsede) === 0)
-        if (specific && !filtered.some(f => f.id === specific.id)) filtered.push(specific)
-        if (global && !filtered.some(f => f.id === global.id)) filtered.push(global)
-      }
+      // Devolver TODAS las excepciones vigentes/aplicables al distrito (específicas del distrito y globales)
+      const filtered = data.filter(d => Number(d.idsede) === userSede || Number(d.idsede) === 0)
       return res.json({ success: true, data: filtered })
     }
 
@@ -68,9 +60,11 @@ export const saveConfigFechas = async (req, res, next) => {
       tipo: 'fecha_habilitada',
       titulo: tituloNotif,
       mensaje: mensajeNotif,
-      idsede_origen: Number(idsede),
-      idsede_destino: Number(idsede),
-      idusuario_destino: 0
+      id_usuario_origen: Number(req.user?.idusuario || req.user?.id_usuario || 1),
+      id_distrito_origen: null,
+      id_distrito_destino: isGlobal ? null : Number(idsede),
+      id_tipousuario_destino: 1,
+      id_usuario_destino: null
     })
 
     // Emitir socket en vivo para actualización inmediata de radiales y notificaciones
@@ -84,12 +78,17 @@ export const saveConfigFechas = async (req, res, next) => {
           fecha_fin,
           fecha_limite
         })
-        io.emit('notificacion:nueva', {
+        const notifPayload = {
           tipo: 'fecha_habilitada',
           titulo: tituloNotif,
           mensaje: mensajeNotif,
           idsede: Number(idsede)
-        })
+        }
+        if (isGlobal) {
+          io.to('operadores').emit('notificacion:nueva', notifPayload)
+        } else {
+          io.to(`distrito_${Number(idsede)}`).emit('notificacion:nueva', notifPayload)
+        }
       }
     } catch (wsErr) {
       // ignore
@@ -144,21 +143,28 @@ export const updateConfigFecha = async (req, res, next) => {
       tipo: 'fecha_habilitada',
       titulo: tituloAmpliacion,
       mensaje: mensajeAmpliacion,
-      idsede_origen: distritoDestino,
-      idsede_destino: distritoDestino,
-      idusuario_destino: 0
+      id_usuario_origen: Number(req.user?.idusuario || req.user?.id_usuario || 1),
+      id_distrito_origen: null,
+      id_distrito_destino: distritoDestino > 0 ? distritoDestino : null,
+      id_tipousuario_destino: 1,
+      id_usuario_destino: null
     })
 
     try {
       const io = getIo()
       if (io) {
         io.emit('fechas:actualizadas', { ids: rawIds, fecha_limite })
-        io.emit('notificacion:nueva', {
+        const notifPayload = {
           tipo: 'fecha_habilitada',
           titulo: tituloAmpliacion,
           mensaje: mensajeAmpliacion,
           idsede: distritoDestino
-        })
+        }
+        if (distritoDestino > 0) {
+          io.to(`distrito_${distritoDestino}`).emit('notificacion:nueva', notifPayload)
+        } else {
+          io.to('operadores').emit('notificacion:nueva', notifPayload)
+        }
       }
     } catch (wsErr) {}
     return res.json({ success: true, message: 'Plazo y ventana de fechas actualizados exitosamente.' })
@@ -188,17 +194,33 @@ export const deleteConfigFecha = async (req, res, next) => {
 export const requestFechaExcepcion = async (req, res, next) => {
   try {
     const { fecha_solicitada, modulo } = req.body
-    
+    const idUsuario = Number(req.user?.idusuario || req.user?.id_usuario || 1)
+    const idSede = Number(req.user?.idsede || req.user?.id_distrito || 0)
+
     await crearNotificacion({
       tipo: 'solicitud_fecha',
-      titulo: `Solicitud de habilitación de fecha: Dtto ${req.user.idsede}`,
-      mensaje: `El Distrito ${req.user.idsede} solicita habilitar la fecha ${fecha_solicitada} en el módulo de ${modulo}.`,
-      idsede_origen: req.user.idsede,
-      idsede_destino: 0, // SuperAdmins
-      idusuario_destino: 0
+      titulo: `Solicitud de habilitación de fecha: Dtto ${idSede}`,
+      mensaje: `El Distrito ${idSede} solicita habilitar la fecha ${fecha_solicitada} en el módulo de ${modulo}.`,
+      id_usuario_origen: idUsuario,
+      id_distrito_origen: idSede > 0 ? idSede : null,
+      id_distrito_destino: null,
+      id_tipousuario_destino: 2,
+      id_usuario_destino: null
     })
 
-    return res.json({ success: true, message: 'Solicitud enviada al Super Administrador' })
+    try {
+      const io = getIo()
+      if (io) {
+        io.to('admins').to('superadmins').emit('notificacion:nueva', {
+          tipo: 'solicitud_fecha',
+          titulo: `Solicitud de habilitación de fecha: Dtto ${idSede}`,
+          mensaje: `El Distrito ${idSede} solicita habilitar la fecha ${fecha_solicitada} en el módulo de ${modulo}.`,
+          id_distrito_origen: idSede
+        })
+      }
+    } catch (wsErr) {}
+
+    return res.json({ success: true, message: 'Solicitud enviada al Administrador' })
   } catch (error) {
     return next(error)
   }

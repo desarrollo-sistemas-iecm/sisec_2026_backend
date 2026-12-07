@@ -1,4 +1,5 @@
 // Controlador de Programación 2027
+import { getNewPool, sql } from '../config/db.js'
 import { getCatalogosProgramacion2027 } from '../models/catalogos2027Model.js'
 import {
   createAccionEducativa,
@@ -10,6 +11,7 @@ import {
 import { isFechaHabilitada } from '../models/configFechasModel.js'
 import { getIo } from '../socket.js'
 import { logger } from '../config/logger.js'
+import { validarAccesoDistritoAccion } from './captura2027Controller.js'
 
 export const getCatalogos2027Endpoint = async (req, res, next) => {
   try {
@@ -63,15 +65,14 @@ export const postProgramacion2027Endpoint = async (req, res, next) => {
     const userPermiso = Number(req.user?.permiso || req.user?.idpermiso || 1)
     const userSede = req.user?.idsede !== undefined ? Number(req.user.idsede) : (req.user?.id_distrito !== undefined ? Number(req.user.id_distrito) : 1)
 
-    // Restricción de meses pasados para operadores (permiso = 1)
-    if (userPermiso === 1) {
-      const habilitada = await isFechaHabilitada('programacion', fecha_programada, userSede)
-      if (!habilitada) {
-        return res.status(403).json({
-          success: false,
-          message: `La fecha seleccionada (${fecha_programada}) corresponde a un mes pasado que se encuentra cerrado. Para registrar actividades de meses anteriores, solicita una habilitación al Administrador.`
-        })
-      }
+    // Restricción de meses pasados cerrados (aplica a todos si no existe excepción activa para programación/ambos)
+    const sedeValidacion = userPermiso >= 2 ? 0 : userSede
+    const habilitada = await isFechaHabilitada('programacion', fecha_programada, sedeValidacion)
+    if (!habilitada) {
+      return res.status(403).json({
+        success: false,
+        message: `La fecha seleccionada (${fecha_programada}) corresponde a un mes pasado que se encuentra cerrado. Solo está habilitado el mes en curso o los periodos autorizados en Habilitación de Fechas.`
+      })
     }
 
     // Si el usuario es administrador (permiso >= 2), superadmin o su sede es 0, la acción se liga a Central (0)
@@ -124,7 +125,15 @@ export const postProgramacion2027Endpoint = async (req, res, next) => {
 
 export const getAccionesDistritoEndpoint = async (req, res, next) => {
   try {
-    const id_distrito = req.user?.idsede || req.user?.id_distrito || 1
+    const rol = Number(req.user?.permiso || req.user?.idpermiso || req.user?.id_tipousuario || 1)
+    let id_distrito = req.user?.idsede !== undefined && req.user?.idsede !== null ? Number(req.user.idsede) : (req.user?.id_distrito || 0)
+    
+    // Si es un administrador con permiso global y solicitó un distrito por query param
+    if (rol >= 2 && req.query.id_distrito) {
+      id_distrito = Number(req.query.id_distrito)
+    }
+    if (!id_distrito) id_distrito = 1
+
     const data = await listAccionesByDistrito(id_distrito)
     return res.json({ success: true, data })
   } catch (error) {
@@ -136,6 +145,11 @@ export const getAccionesDistritoEndpoint = async (req, res, next) => {
 export const reprogramarAccionEndpoint = async (req, res, next) => {
   try {
     const { id } = req.params
+    const authCheck = await validarAccesoDistritoAccion(id, req.user)
+    if (!authCheck.permitido) {
+      return res.status(authCheck.notFound ? 404 : 403).json({ success: false, message: authCheck.message })
+    }
+
     const { fecha_programada, hora_programada } = req.body
 
     if (!fecha_programada || !hora_programada) {
@@ -144,14 +158,13 @@ export const reprogramarAccionEndpoint = async (req, res, next) => {
 
     const userPermiso = Number(req.user?.permiso || req.user?.idpermiso || 1)
     const userSede = req.user?.idsede !== undefined ? Number(req.user.idsede) : (req.user?.id_distrito !== undefined ? Number(req.user.id_distrito) : 1)
-    if (userPermiso === 1) {
-      const habilitada = await isFechaHabilitada('programacion', fecha_programada, userSede)
-      if (!habilitada) {
-        return res.status(403).json({
-          success: false,
-          message: `La fecha seleccionada (${fecha_programada}) corresponde a un mes pasado que se encuentra cerrado. Para reprogramar actividades a meses anteriores, solicita una habilitación al Administrador.`
-        })
-      }
+    const sedeValidacion = userPermiso >= 2 ? 0 : userSede
+    const habilitada = await isFechaHabilitada('programacion', fecha_programada, sedeValidacion)
+    if (!habilitada) {
+      return res.status(403).json({
+        success: false,
+        message: `La fecha seleccionada (${fecha_programada}) corresponde a un mes pasado que se encuentra cerrado. Para reprogramar actividades a meses anteriores, se requiere una habilitación activa.`
+      })
     }
 
     await reprogramarAccion(id, fecha_programada, hora_programada)
@@ -172,6 +185,11 @@ export const reprogramarAccionEndpoint = async (req, res, next) => {
 export const cancelarAccionEndpoint = async (req, res, next) => {
   try {
     const { id } = req.params
+    const authCheck = await validarAccesoDistritoAccion(id, req.user)
+    if (!authCheck.permitido) {
+      return res.status(authCheck.notFound ? 404 : 403).json({ success: false, message: authCheck.message })
+    }
+
     const { motivo_cancelacion } = req.body
 
     if (!motivo_cancelacion?.trim()) {
@@ -215,6 +233,39 @@ export const getAccionesAdminEndpoint = async (req, res, next) => {
     return res.json({ success: true, data })
   } catch (error) {
     logger.error(`[PROGRAMACION_2027] Error al listar acciones admin: ${error.message}`)
+    return next(error)
+  }
+}
+
+/**
+ * Endpoint para autocompletado inteligente de sedes, escuelas y domicilios previos
+ */
+export const getSedesFrecuentesEndpoint = async (req, res, next) => {
+  try {
+    const pool = await getNewPool()
+    const query = `
+      SELECT 
+        MAX(ae.nombre_institucion) AS nombre_institucion,
+        MAX(ae.calle_numero) AS calle_numero,
+        MAX(ae.colonia) AS colonia,
+        MAX(ae.id_demarcacion) AS id_demarcacion,
+        MAX(ae.cp) AS cp,
+        MAX(ae.id_tipo_institucion) AS id_tipo_institucion,
+        MAX(ae.nombre_contacto) AS nombre_contacto,
+        MAX(ae.telefono_contacto) AS telefono_contacto,
+        COUNT(*) AS frecuencia
+      FROM acciones_educativas ae
+      WHERE ae.nombre_institucion IS NOT NULL 
+        AND LTRIM(RTRIM(ae.nombre_institucion)) <> ''
+        AND ae.calle_numero IS NOT NULL
+        AND LTRIM(RTRIM(ae.calle_numero)) <> ''
+      GROUP BY LOWER(LTRIM(RTRIM(ae.nombre_institucion))), LOWER(LTRIM(RTRIM(ae.calle_numero)))
+      ORDER BY frecuencia DESC
+    `
+    const result = await pool.request().query(query)
+    return res.json({ success: true, data: result.recordset || [] })
+  } catch (error) {
+    logger.error(`[PROGRAMACION] Error al obtener sedes frecuentes: ${error.message}`)
     return next(error)
   }
 }
