@@ -6,11 +6,12 @@ import { logger, logError } from '../config/logger.js'
 
 export const auth = async (req, res, next) => {
   const header = req.headers.authorization
-  if (!header) {
+  const queryToken = req.query?.token
+  if (!header && !queryToken) {
     return res.status(401).json({ success: false, message: 'Token requerido.', code: 'UNAUTHORIZED' })
   }
 
-  const token = header.replace('Bearer ', '')
+  const token = header ? header.replace('Bearer ', '') : queryToken
   try {
     const decoded = jwt.verify(token, env.jwt.secret)
     const userId = Number(decoded.id_usuario || decoded.idUsuario)
