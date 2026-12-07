@@ -197,14 +197,14 @@ export const generarExcelAcciones = async (titulo, registros, meta = {}) => {
     views: [{ state: 'frozen', xSplit: 2, ySplit: 4 }]
   })
 
-  const totalCols = 33
+  const totalCols = 65
 
   // Row 1: Título Principal
   worksheet.mergeCells(1, 1, 1, totalCols)
   const cellTit = worksheet.getCell('A1')
   cellTit.value = titulo.toUpperCase()
-  cellTit.font = { bold: true, size: 14, color: { argb: 'FFFFFFFF' }, name: 'Calibri' }
-  cellTit.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF6B2D8B' } }
+  cellTit.font = { bold: true, size: 14, color: { argb: 'FF000000' }, name: 'Calibri' }
+  cellTit.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFFFFFF' } }
   cellTit.alignment = { horizontal: 'center', vertical: 'middle' }
   worksheet.getRow(1).height = 30
 
@@ -220,14 +220,16 @@ export const generarExcelAcciones = async (titulo, registros, meta = {}) => {
   cellMeta.alignment = { horizontal: 'center', vertical: 'middle' }
   worksheet.getRow(2).height = 18
 
-  // Row 3: Secciones de Encabezado por Categoría
+  // Row 3: Secciones de Encabezado por Categoría (5 géneros completos × 6 edades + total cada uno)
   const sections = [
-    { from: 1, to: 10, label: 'DATOS GENERALES DE LA ACCIÓN EDUCATIVA', color: 'FF6B2D8B' },
-    { from: 11, to: 17, label: 'POBLACIÓN BENEFICIADA: MUJERES', color: 'FFDB2777' },
-    { from: 18, to: 24, label: 'POBLACIÓN BENEFICIADA: HOMBRES', color: 'FF2563EB' },
-    { from: 25, to: 28, label: 'OTRAS IDENTIDADES', color: 'FF7C3AED' },
-    { from: 29, to: 29, label: 'TOTAL GENERAL', color: 'FF059669' },
-    { from: 30, to: 33, label: 'EXPEDIENTE DIGITAL DE EVIDENCIAS', color: 'FF334155' }
+    { from: 1, to: 25, label: 'DATOS GENERALES DE LA ACCIÓN EDUCATIVA (PROGRAMACIÓN Y SEGUIMIENTO)', color: 'FF6B2D8B' },
+    { from: 26, to: 32, label: 'POBLACIÓN BENEFICIADA: MUJERES', color: 'FFDB2777' },
+    { from: 33, to: 39, label: 'POBLACIÓN BENEFICIADA: HOMBRES', color: 'FF2563EB' },
+    { from: 40, to: 46, label: 'POBLACIÓN BENEFICIADA: PERSONA NO BINARIA', color: 'FF7C3AED' },
+    { from: 47, to: 53, label: 'POBLACIÓN BENEFICIADA: OTRO', color: 'FFD97706' },
+    { from: 54, to: 60, label: 'POBLACIÓN BENEFICIADA: PREFIERO NO DECIRLO', color: 'FF475569' },
+    { from: 61, to: 61, label: 'TOTAL GENERAL', color: 'FF059669' },
+    { from: 62, to: 65, label: 'EXPEDIENTE DIGITAL DE EVIDENCIAS', color: 'FF334155' }
   ]
 
   worksheet.getRow(3).height = 22
@@ -240,18 +242,23 @@ export const generarExcelAcciones = async (titulo, registros, meta = {}) => {
     cell.alignment = { horizontal: 'center', vertical: 'middle' }
   })
 
-  // Row 4: Columnas Específicas
+  // Row 4: Columnas Específicas (incluye TODOS los datos de Programación + 5 identidades con 6 edades y total c/u)
   const colNames = [
-    '#', 'Folio Oficial', 'Distrito', 'Acción Educativa', 'Institución / Lugar', 'Modalidad', 'Fecha Realización', 'Hora Programada', 'Duración Real', 'Estado',
-    '0-12', '13-17', '18-29', '30-44', '45-59', '60+', 'Total M',
-    '0-12', '13-17', '18-29', '30-44', '45-59', '60+', 'Total H',
-    'No Binario', 'Otro', 'Pref. No Decir', 'Total Otras',
+    '#', 'Folio Oficial', 'id_accion_educativa', 'Distrito', 'Con Convenio', 'Clave', 'Acción Educativa', 'Vertiente',
+    'Tipo de Institución', 'Institución / Espacio', 'Calle y Número', 'Colonia', 'Demarcación (Alcaldía)', 'C.P.',
+    'Grupo / Población Atendida', 'Contacto Enlace', 'Teléfono Contacto', 'Aforo Estimado', 'Personal Comisionado',
+    'Modalidad', 'Fecha Programada', 'Fecha Realización', 'Hora Programada', 'Duración Real', 'Estado',
+    '0-5', '6-11', '12-17', '18-29', '30-59', '60+', 'Total M',
+    '0-5', '6-11', '12-17', '18-29', '30-59', '60+', 'Total H',
+    '0-5', '6-11', '12-17', '18-29', '30-59', '60+', 'Total NB',
+    '0-5', '6-11', '12-17', '18-29', '30-59', '60+', 'Total Otro',
+    '0-5', '6-11', '12-17', '18-29', '30-59', '60+', 'Total PND',
     'Total Asistentes',
     'Formato Registro', 'Evidencia Foto', 'Encuestas PDF', 'Encuestas Sistema'
   ]
 
   const filaCab = worksheet.addRow(colNames)
-  filaCab.height = 24
+  filaCab.height = 26
   filaCab.eachCell((cell, colNum) => {
     cell.font = { bold: true, size: 9, color: { argb: 'FFFFFFFF' }, name: 'Calibri' }
     // Asignar fondo según la sección
@@ -264,50 +271,134 @@ export const generarExcelAcciones = async (titulo, registros, meta = {}) => {
     }
   })
 
+  // Helper para normalizar hex de color de clave a ARGB (8 chars)
+  const parseHexToArgb = (hexStr) => {
+    const clean = String(hexStr || '').replace('#', '').trim()
+    if (/^[0-9A-Fa-f]{6}$/.test(clean)) return { argb: `FF${clean.toUpperCase()}`, hex6: clean.toUpperCase() }
+    if (/^[0-9A-Fa-f]{8}$/.test(clean)) return { argb: clean.toUpperCase(), hex6: clean.substring(2).toUpperCase() }
+    return { argb: 'FF6B2D8B', hex6: '6B2D8B' }
+  }
+
   // Rows 5+: Registros
-  let sumM = 0, sumH = 0, sumOtras = 0, sumTot = 0, sumEnc = 0
-  registros.forEach((r, idx) => {
-    sumM += (r.total_mujeres || 0)
-    sumH += (r.total_hombres || 0)
-    sumOtras += (r.total_otras || 0)
-    sumTot += (r.total_general || 0)
-    sumEnc += (r.total_encuestas_sistema || 0)
+  let sumAforo = 0, sumEnc = 0
+  // Acumuladores para las 36 columnas numéricas de población (índices 25..60 -> cols 26..61)
+  const popSums = new Array(36).fill(0)
+
+  registros.forEach((r) => {
+    sumAforo += Number(r.num_personas_atender || 0)
+    sumEnc += Number(r.total_encuestas_sistema || 0)
+
+    const popValues = [
+      Number(r.m_1 || 0), Number(r.m_2 || 0), Number(r.m_3 || 0), Number(r.m_4 || 0), Number(r.m_5 || 0), Number(r.m_6 || 0), Number(r.total_mujeres || 0),
+      Number(r.h_1 || 0), Number(r.h_2 || 0), Number(r.h_3 || 0), Number(r.h_4 || 0), Number(r.h_5 || 0), Number(r.h_6 || 0), Number(r.total_hombres || 0),
+      Number(r.nb_1 || 0), Number(r.nb_2 || 0), Number(r.nb_3 || 0), Number(r.nb_4 || 0), Number(r.nb_5 || 0), Number(r.nb_6 || 0), Number(r.total_no_binario || 0),
+      Number(r.o_1 || 0), Number(r.o_2 || 0), Number(r.o_3 || 0), Number(r.o_4 || 0), Number(r.o_5 || 0), Number(r.o_6 || 0), Number(r.total_otro || 0),
+      Number(r.pnd_1 || 0), Number(r.pnd_2 || 0), Number(r.pnd_3 || 0), Number(r.pnd_4 || 0), Number(r.pnd_5 || 0), Number(r.pnd_6 || 0), Number(r.total_pnd || 0),
+      Number(r.total_general || 0)
+    ]
+    popValues.forEach((v, i) => { popSums[i] += v })
 
     const rowValues = [
       r.num,
       r.folio_accion_educativa,
+      r.id_acciones_educativas,
       `DD${String(r.id_distrito).padStart(2, '0')}`,
+      r.con_convenio_texto || 'NO',
+      r.clave_accion || '—',
       r.nombre_accion,
-      r.nombre_institucion,
+      r.vertiente || 'Sin vertiente',
+      r.tipo_institucion || 'Sin especificar',
+      r.nombre_institucion || '—',
+      r.calle_numero || '—',
+      r.colonia || '—',
+      r.demarcacion || 'Sin especificar',
+      r.cp || '—',
+      r.grupo_poblacion_atendida || 'No aplica',
+      r.nombre_contacto || '—',
+      r.telefono_contacto || '—',
+      Number(r.num_personas_atender || 0),
+      r.nombre_cargo_persona_atendera || '—',
       r.modalidad_texto,
-      r.fecha_realizacion,
-      r.hora_programada,
-      r.duracion_real,
+      r.fecha_programada || '—',
+      r.fecha_realizacion || '—',
+      r.hora_programada || '—',
+      r.duracion_real || '—',
       r.estado_texto,
-      r.m_1, r.m_2, r.m_3, r.m_4, r.m_5, r.m_6, r.total_mujeres,
-      r.h_1, r.h_2, r.h_3, r.h_4, r.h_5, r.h_6, r.total_hombres,
-      r.total_no_binario, r.total_otro, r.total_pnd, r.total_otras,
-      r.total_general,
+      ...popValues,
       r.tiene_registro, r.tiene_foto, r.tiene_encuestas_pdf, r.total_encuestas_sistema
     ]
 
     const row = worksheet.addRow(rowValues)
     row.height = 19
-    const esPar = idx % 2 === 0
+
+    // Colores distintivos por estado (únicamente para Reporte de Acciones Educativas)
+    const estadoNum = Number(r.id_estado || 1)
+    const estadoStyles = {
+      1: { rowBg: 'FFFFFBEB', cellBg: 'FFFEF3C7', cellText: 'FF92400E' }, // Sin Capturar (Ámbar)
+      2: { rowBg: 'FFEFF6FF', cellBg: 'FFDBEAFE', cellText: 'FF1E40AF' }, // Capturada (Azul)
+      3: { rowBg: 'FFECFDF5', cellBg: 'FFD1FAE5', cellText: 'FF065F46' }, // Finalizada (Verde)
+      4: { rowBg: 'FFFFF1F2', cellBg: 'FFFFE4E6', cellText: 'FF9F1239' }  // Cancelada (Rojo/Rosa)
+    }
+    const st = estadoStyles[estadoNum] || estadoStyles[1]
+
+    const tieneFolio = Boolean(r.folio_accion_educativa && String(r.folio_accion_educativa).trim().toLowerCase() !== 'sin folio')
+    const claveColor = parseHexToArgb(r.color_accion)
+    const claveTextArgb = getContrastColor(claveColor.hex6)
+
+    const subtotalColStyles = {
+      32: { bg: 'FFFCE7F3', text: 'FF9D174D' }, // Total M (Rosa)
+      39: { bg: 'FFDBEAFE', text: 'FF1E40AF' }, // Total H (Azul)
+      46: { bg: 'FFEDE9FE', text: 'FF5B21B6' }, // Total NB (Morado)
+      53: { bg: 'FFFEF3C7', text: 'FF92400E' }, // Total Otro (Ámbar)
+      60: { bg: 'FFE2E8F0', text: 'FF334155' }, // Total PND (Gris pizarra)
+      61: { bg: 'FFD1FAE5', text: 'FF065F46' }  // Total Asistentes (Verde)
+    }
+
+    const centerCols = new Set([1, 2, 3, 4, 5, 6, 14, 17, 18, 20, 21, 22, 23, 24, 25])
     row.eachCell((cell, colNum) => {
-      cell.font = { size: 9, name: 'Calibri' }
+      cell.font = { size: 9, name: 'Calibri', color: { argb: 'FF0F172A' } }
       cell.border = {
         top: { style: 'thin', color: { argb: 'FFE2E8F0' } },
         bottom: { style: 'thin', color: { argb: 'FFE2E8F0' } },
         left: { style: 'thin', color: { argb: 'FFE2E8F0' } },
         right: { style: 'thin', color: { argb: 'FFE2E8F0' } }
       }
-      if (esPar) {
-        cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF8FAFC' } }
+
+      // Fondo sutil por estado en toda la fila
+      cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: st.rowBg } }
+
+      // Col 2: Folio Oficial -> Rojo si es "Sin folio", Verde si ya cuenta con folio
+      if (colNum === 2) {
+        cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: tieneFolio ? 'FFDCFCE7' : 'FFFEE2E2' } }
+        cell.font = { bold: true, italic: !tieneFolio, size: 9, name: 'Calibri', color: { argb: tieneFolio ? 'FF15803D' : 'FFB91C1C' } }
       }
-      if (colNum === 1 || colNum === 3 || colNum === 6 || colNum === 7 || colNum === 8 || colNum === 9 || colNum === 10 || colNum >= 30) {
+
+      // Col 6: Clave -> Color oficial de la acción con contraste automático
+      if (colNum === 6) {
+        cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: claveColor.argb } }
+        cell.font = { bold: true, size: 9, name: 'Calibri', color: { argb: claveTextArgb } }
+      }
+
+      // Col 15: Grupo / Población Atendida -> "No aplica" en gris cursiva si no se seleccionó el check
+      if (colNum === 15 && !r.grupo_poblacion_atendida) {
+        cell.font = { italic: true, size: 9, name: 'Calibri', color: { argb: 'FF64748B' } }
+      }
+
+      // Col 25: Estado -> Color institucional del estado
+      if (colNum === 25) {
+        cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: st.cellBg } }
+        cell.font = { bold: true, size: 9, name: 'Calibri', color: { argb: st.cellText } }
+      }
+
+      // Columnas de Totales por identidad y Total General
+      if (subtotalColStyles[colNum]) {
+        cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: subtotalColStyles[colNum].bg } }
+        cell.font = { bold: true, size: 9, name: 'Calibri', color: { argb: subtotalColStyles[colNum].text } }
+      }
+
+      if (centerCols.has(colNum) || colNum >= 62) {
         cell.alignment = { horizontal: 'center', vertical: 'middle' }
-      } else if (colNum >= 11 && colNum <= 29) {
+      } else if (colNum >= 26 && colNum <= 61) {
         cell.alignment = { horizontal: 'right', vertical: 'middle' }
       } else {
         cell.alignment = { horizontal: 'left', vertical: 'middle' }
@@ -318,12 +409,12 @@ export const generarExcelAcciones = async (titulo, registros, meta = {}) => {
   // Fila de Totales Generales
   const summaryValues = new Array(totalCols).fill('')
   summaryValues[0] = 'TOTALES'
-  summaryValues[3] = `${registros.length} Acciones Educativas`
-  summaryValues[16] = sumM
-  summaryValues[23] = sumH
-  summaryValues[27] = sumOtras
-  summaryValues[28] = sumTot
-  summaryValues[32] = sumEnc
+  summaryValues[6] = `${registros.length} Acciones Educativas`
+  summaryValues[17] = sumAforo
+  popSums.forEach((v, i) => {
+    summaryValues[25 + i] = v
+  })
+  summaryValues[64] = sumEnc
 
   const rowTot = worksheet.addRow(summaryValues)
   rowTot.height = 22
@@ -337,13 +428,27 @@ export const generarExcelAcciones = async (titulo, registros, meta = {}) => {
     }
   })
 
-  // Anchos automáticos
+  // Anchos automáticos y específicos para buena legibilidad
   worksheet.columns.forEach((col, idx) => {
     const headLen = (colNames[idx] || '').length
-    col.width = Math.max(headLen + 3, 11)
+    col.width = idx >= 25 && idx <= 59 ? Math.max(headLen + 2, 8) : Math.max(headLen + 3, 11)
   })
-  worksheet.getColumn(4).width = 38 // Nombre Acción
-  worksheet.getColumn(5).width = 28 // Institución
+  worksheet.getColumn(2).width = 22  // Folio Oficial
+  worksheet.getColumn(3).width = 19  // id_accion_educativa
+  worksheet.getColumn(6).width = 11  // Clave
+  worksheet.getColumn(7).width = 38  // Acción Educativa
+  worksheet.getColumn(8).width = 24  // Vertiente
+  worksheet.getColumn(9).width = 26  // Tipo de Institución
+  worksheet.getColumn(10).width = 32 // Institución / Espacio
+  worksheet.getColumn(11).width = 28 // Calle y Número
+  worksheet.getColumn(12).width = 22 // Colonia
+  worksheet.getColumn(13).width = 22 // Demarcación
+  worksheet.getColumn(15).width = 26 // Grupo / Población Atendida
+  worksheet.getColumn(16).width = 24 // Contacto Enlace
+  worksheet.getColumn(17).width = 16 // Teléfono Contacto
+  worksheet.getColumn(19).width = 32 // Personal Comisionado
+  worksheet.getColumn(25).width = 15 // Estado
+  worksheet.getColumn(61).width = 15 // Total Asistentes
 
   return workbook
 }
