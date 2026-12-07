@@ -34,8 +34,20 @@ const sanitizePath = (p = '') => {
     .replace(/^\/+|\/+$/g, '')
 }
 
-// Registro en bitácora de archivos de seguridad 2027
-const registrarBitacoraArchivo = async ({ id_usuario, accion, ruta_archivo, nombre_archivo, motivo, ip_origen }) => {
+// Registro en bitácora de archivos de seguridad 2027 (alineado al esquema real dbo.bitacora_archivos)
+const registrarBitacoraArchivo = async ({
+  id_usuario,
+  id_distrito = null,
+  id_acciones_educativas = null,
+  tipo_archivo = 'DOCUMENTO',
+  accion,
+  ruta_archivo,
+  nombre_archivo,
+  motivo,
+  confirmacion_seguridad = null,
+  ip_address = '127.0.0.1',
+  user_agent = ''
+}) => {
   try {
     const pool = await getNewPool()
     const checkTable = await pool.request().query(`
@@ -43,15 +55,28 @@ const registrarBitacoraArchivo = async ({ id_usuario, accion, ruta_archivo, nomb
     `)
     if (checkTable.recordset.length > 0) {
       const req = pool.request()
-      req.input('id_usuario', sql.Int, id_usuario || 1)
-      req.input('accion', sql.VarChar(50), accion)
-      req.input('ruta_archivo', sql.VarChar(300), ruta_archivo)
-      req.input('nombre_archivo', sql.VarChar(150), nombre_archivo)
-      req.input('motivo', sql.VarChar(250), motivo || 'Eliminación autorizada con confirmación de seguridad')
-      req.input('ip_origen', sql.VarChar(45), ip_origen || '127.0.0.1')
+      req.input('id_usuario', sql.Int, Number(id_usuario) || 1)
+      req.input('id_distrito', sql.Int, id_distrito ? Number(id_distrito) : null)
+      req.input('id_acciones_educativas', sql.Int, id_acciones_educativas ? Number(id_acciones_educativas) : null)
+      req.input('tipo_archivo', sql.VarChar(50), String(tipo_archivo || 'DOCUMENTO').slice(0, 50))
+      req.input('nombre_archivo', sql.VarChar(255), String(nombre_archivo || '').slice(0, 255))
+      req.input('ruta_archivo', sql.VarChar(500), String(ruta_archivo || '').slice(0, 500))
+      req.input('accion', sql.VarChar(20), String(accion || 'OTRO').slice(0, 20))
+      req.input('motivo', sql.VarChar(250), String(motivo || 'Operación autorizada').slice(0, 250))
+      req.input('confirmacion_seguridad', sql.VarChar(50), confirmacion_seguridad ? String(confirmacion_seguridad).slice(0, 50) : null)
+      req.input('ip_address', sql.VarChar(45), String(ip_address || '127.0.0.1').replace(/^::ffff:/, '').slice(0, 45))
+      req.input('user_agent', sql.VarChar(255), String(user_agent || '').slice(0, 255))
       await req.query(`
-        INSERT INTO bitacora_archivos (id_usuario, accion, ruta_archivo, nombre_archivo, motivo, ip_origen, fecha)
-        VALUES (@id_usuario, @accion, @ruta_archivo, @nombre_archivo, @motivo, @ip_origen, GETDATE())
+        INSERT INTO bitacora_archivos (
+          id_usuario, id_distrito, id_acciones_educativas, tipo_archivo,
+          nombre_archivo, ruta_archivo, accion, motivo,
+          confirmacion_seguridad, ip_address, user_agent, fecha_registro
+        )
+        VALUES (
+          @id_usuario, @id_distrito, @id_acciones_educativas, @tipo_archivo,
+          @nombre_archivo, @ruta_archivo, @accion, @motivo,
+          @confirmacion_seguridad, @ip_address, @user_agent, GETDATE()
+        )
       `)
     }
   } catch (err) {
@@ -62,9 +87,22 @@ const registrarBitacoraArchivo = async ({ id_usuario, accion, ruta_archivo, nomb
 // Navegación de directorios con raíz fijada en 2027
 export const getArchivosTree = async (req, res, next) => {
   try {
-    const { folder = '' } = req.query
+    let { folder = '' } = req.query
     const baseDir = await getBase2027Dir()
-    const cleanFolder = sanitizePath(folder)
+    let cleanFolder = sanitizePath(folder)
+
+    // Aislamiento estricto por distrito: operadores distritales (rol 1) confinados a su propio DD
+    const rol = Number(req.user?.permiso || req.user?.idpermiso || req.user?.id_tipousuario || 1)
+    if (rol === 1) {
+      const userDistrito = Number(req.user?.idsede !== undefined && req.user?.idsede !== null ? req.user.idsede : (req.user?.id_distrito || 0))
+      const userDistritoKey = `DD${userDistrito}`
+      if (!cleanFolder || cleanFolder === '' || cleanFolder === '.') {
+        cleanFolder = userDistritoKey
+      } else if (!cleanFolder.startsWith(userDistritoKey)) {
+        return res.status(403).json({ success: false, message: 'Acceso restringido: No tienes permiso para consultar archivos de otro órgano distrital.' })
+      }
+    }
+
     const targetDir = path.resolve(baseDir, cleanFolder)
 
     // Seguridad: prevenir Path Traversal
@@ -117,6 +155,11 @@ export const getArchivosTree = async (req, res, next) => {
 
 export const deleteArchivo = async (req, res, next) => {
   try {
+    const rol = Number(req.user?.permiso || req.user?.idpermiso || req.user?.id_tipousuario || 1)
+    if (rol < 2) {
+      return res.status(403).json({ success: false, message: 'Acceso restringido: Solo el personal administrador puede eliminar archivos del repositorio.' })
+    }
+
     const { filepath, confirmationWord, motivo } = req.body
     const baseDir = await getBase2027Dir()
     const cleanPath = sanitizePath(filepath)
@@ -139,13 +182,20 @@ export const deleteArchivo = async (req, res, next) => {
     // Auditoría en bitácora de archivos 2027
     const idUsuario = req.user?.idusuario || req.user?.id_usuario || 1
     const ipOrigen = req.ip || req.connection?.remoteAddress || '127.0.0.1'
+    const ddMatch = cleanPath.match(/DD0?(\d+)/i)
+    const idDistritoPath = ddMatch ? Number(ddMatch[1]) : null
+    const extArchivo = path.extname(cleanPath).replace('.', '').toUpperCase() || 'ARCHIVO'
     await registrarBitacoraArchivo({
       id_usuario: idUsuario,
+      id_distrito: idDistritoPath,
+      tipo_archivo: extArchivo,
       accion: 'ELIMINACION',
       ruta_archivo: `2027/${cleanPath}`,
       nombre_archivo: path.basename(cleanPath),
       motivo: motivo || 'Eliminación manual por reto de seguridad superado',
-      ip_origen: ipOrigen
+      confirmacion_seguridad: 'ELIMINAR',
+      ip_address: ipOrigen,
+      user_agent: req.headers['user-agent'] || ''
     })
 
     // Notificación en sistema
@@ -166,6 +216,11 @@ export const deleteArchivo = async (req, res, next) => {
 
 export const replaceArchivo = async (req, res, next) => {
   try {
+    const rol = Number(req.user?.permiso || req.user?.idpermiso || req.user?.id_tipousuario || 1)
+    if (rol < 2) {
+      return res.status(403).json({ success: false, message: 'Acceso restringido: Solo el personal administrador puede reemplazar archivos directamente.' })
+    }
+
     const { filepath } = req.body
     const file = req.files?.archivo?.[0]
 
@@ -186,6 +241,23 @@ export const replaceArchivo = async (req, res, next) => {
     // Sobrescribir (Mover el archivo subido al targetPath)
     await fs.copyFile(file.path, targetPath)
     await fs.unlink(file.path)
+
+    const idUsuario = req.user?.idusuario || req.user?.id_usuario || 1
+    const ipOrigen = req.ip || req.connection?.remoteAddress || '127.0.0.1'
+    const ddMatch = cleanPath.match(/DD0?(\d+)/i)
+    const idDistritoPath = ddMatch ? Number(ddMatch[1]) : null
+    const extArchivo = path.extname(cleanPath).replace('.', '').toUpperCase() || 'ARCHIVO'
+    await registrarBitacoraArchivo({
+      id_usuario: idUsuario,
+      id_distrito: idDistritoPath,
+      tipo_archivo: extArchivo,
+      accion: 'REEMPLAZO',
+      ruta_archivo: `2027/${cleanPath}`,
+      nombre_archivo: path.basename(cleanPath),
+      motivo: req.body?.motivo || 'Reemplazo de archivo por administrador',
+      ip_address: ipOrigen,
+      user_agent: req.headers['user-agent'] || ''
+    })
 
     await crearNotificacion({
       tipo: 'archivo_actualizado',
@@ -209,7 +281,18 @@ export const downloadFolderZip = async (req, res, next) => {
   try {
     const { folder = '' } = req.query
     const baseDir = await getBase2027Dir()
-    const cleanFolder = sanitizePath(folder)
+    let cleanFolder = sanitizePath(folder)
+
+    // Aislamiento estricto por distrito: operadores distritales (rol 1) confinados a su propio DD
+    const rol = Number(req.user?.permiso || req.user?.idpermiso || req.user?.id_tipousuario || 1)
+    if (rol === 1) {
+      const userDistrito = Number(req.user?.idsede !== undefined && req.user?.idsede !== null ? req.user.idsede : (req.user?.id_distrito || 0))
+      const userDistritoKey = `DD${userDistrito}`
+      if (!cleanFolder || cleanFolder === '' || !cleanFolder.startsWith(userDistritoKey)) {
+        return res.status(403).json({ success: false, message: 'Acceso restringido: No tienes autorización para descargar archivos ni concentrados de otros distritos.' })
+      }
+    }
+
     const targetDir = path.resolve(baseDir, cleanFolder)
 
     // Prevenir Path Traversal

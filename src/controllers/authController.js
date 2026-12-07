@@ -7,6 +7,7 @@ import { verifyCredentials } from '../models/authModel.js'
 import { getNewPool, getPool, sql } from '../config/db.js'
 import { desconectarUsuario } from '../socket.js'
 import { MODULOS_DEFAULT_DISTRITO, MODULOS_DEFAULT_ADMIN, MODULOS_SISTEMA } from './permisosController.js'
+import { registrarBitacoraActividad } from '../models/bitacoraActividadModel.js'
 
 export const login = async (req, res, next) => {
   try {
@@ -158,6 +159,21 @@ export const login = async (req, res, next) => {
     }
 
     logSession(`🟢 LOGIN ➜ ${user.nombre} (${usuario}) — ${getPerfilName(user.permiso)} | Sede=${user.idsede} — IP: ${ip}`)
+
+    // Registro en bitácora de actividad (inicio de sesión: distrito, fecha, hora, dispositivo, SO, navegador)
+    registrarBitacoraActividad({
+      req,
+      user: {
+        ...payload,
+        usuario: user.usuario || usuario
+      },
+      tipo_evento: 'LOGIN',
+      modulo: 'SESION',
+      metodo_http: 'POST',
+      api_consumida: '/api/auth/login',
+      accion_descripcion: 'Inicio de sesión exitoso',
+      estatus_http: 200
+    }).catch(() => {})
     
     return res.json({ success: true, token, user: payload, mostrarAlertaLogin })
   } catch (error) {

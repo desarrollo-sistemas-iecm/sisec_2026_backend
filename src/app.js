@@ -9,6 +9,7 @@ import { env } from './config/env.js'
 import { logger, C } from './config/logger.js'
 import routes from './routes/index.js'
 import { errorHandler } from './middlewares/errorHandler.js'
+import { bitacoraMiddleware } from './middlewares/bitacoraMiddleware.js'
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
@@ -80,8 +81,9 @@ app.use(
 )
 
 // Rutas de la API (soporte estándar directo y bajo subruta)
-const apiPrefixes = ['/api', '/sisec_2026/api', '/sisec_2026/api']
+const apiPrefixes = ['/api', '/sisec_2026/api']
 apiPrefixes.forEach((prefix) => {
+  app.use(prefix, bitacoraMiddleware)
   app.use(prefix, routes)
   app.use(prefix, (req, res) => {
     res.status(404).json({ success: false, message: 'Ruta de API no encontrada' })
