@@ -3,27 +3,36 @@ import fs from 'fs'
 import path from 'path'
 import { getBasePath, loadFormatosConfig } from './adminFormatosController.js'
 
-// Listar formatos oficiales activos para usuarios distritales
+// Listar formatos oficiales activos para usuarios distritales y generales
 export const listFormatos = (req, res) => {
   try {
     const basePath = getBasePath()
-    const serverFiles = fs.readdirSync(basePath)
-      .filter(file => fs.statSync(path.join(basePath, file)).isFile())
+    let serverFiles = []
+    if (fs.existsSync(basePath)) {
+      serverFiles = fs.readdirSync(basePath)
+        .filter(file => fs.statSync(path.join(basePath, file)).isFile())
+    }
 
     const config = loadFormatosConfig()
+    const rol = Number(req.user?.permiso || req.user?.idpermiso || req.user?.id_tipousuario || 1)
+    const isSuperAdmin = rol === 3
 
-    // Filtrar solo categorías activas y dentro de ellas formatos activos
-    const categoriasActivas = (config.categorias || [])
-      .filter(cat => cat.activo !== false)
+    // Únicamente el Superadministrador (rol 3) ve categorías o formatos desactivados para su gestión.
+    // Tanto Administradores (rol 2) como Órganos Distritales (rol 1) ven exclusivamente lo habilitado.
+    const categorias = (config.categorias || [])
+      .filter(cat => isSuperAdmin || cat.activo !== false)
       .map(cat => ({
-        id: cat.id,
-        nombre: cat.nombre,
-        tag: cat.tag,
-        archivos: (cat.archivos || []).filter(f => f.activo !== false && serverFiles.includes(f.archivo))
+        ...cat,
+        archivos: (cat.archivos || []).filter(f => isSuperAdmin || f.activo !== false)
       }))
-      .filter(cat => cat.archivos.length > 0)
+      .filter(cat => isSuperAdmin || (cat.archivos && cat.archivos.length > 0))
 
-    return res.json({ success: true, data: categoriasActivas })
+    return res.json({
+      success: true,
+      data: serverFiles,
+      categorias,
+      serverFiles
+    })
   } catch (error) {
     return res.status(500).json({ success: false, message: 'Error al listar formatos disponibles' })
   }
