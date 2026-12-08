@@ -1002,6 +1002,9 @@ export const getReporteEncuestas = async (filters) => {
     distribucionGenero: {
       mujeres: registros.filter(r => r.genero === 'Mujer').length,
       hombres: registros.filter(r => r.genero === 'Hombre').length,
+      noBinario: registros.filter(r => r.genero === 'No binario').length,
+      otro: registros.filter(r => r.genero === 'Otro').length,
+      prefieroNoDecirlo: registros.filter(r => r.genero === 'Prefiero no decirlo').length,
       otros: registros.filter(r => !['Mujer', 'Hombre'].includes(r.genero)).length
     }
   }
