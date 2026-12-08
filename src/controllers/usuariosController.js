@@ -1,4 +1,4 @@
-import { listUsuarios, createUsuario, updateUsuario, deleteUsuario } from '../models/usuarioModel.js'
+import { listUsuarios, createUsuario, updateUsuario, deleteUsuario, toggleAllDistritosStatus } from '../models/usuarioModel.js'
 import { usuariosConectados, desconectarUsuario } from '../socket.js'
 import { getNewPool, getPool, sql } from '../config/db.js'
 
@@ -143,6 +143,41 @@ export const desconectarUsuarioEndpoint = async (req, res, next) => {
     desconectarUsuario(idUsuario, 'Tu cuenta ha sido cerrada por el administrador.')
 
     return res.json({ success: true, message: 'Usuario desconectado correctamente.' })
+  } catch (error) {
+    return next(error)
+  }
+}
+
+export const toggleDistritosMasivoEndpoint = async (req, res, next) => {
+  try {
+    const userPermiso = Number(req.user?.permiso || req.user?.idpermiso || req.user?.id_tipousuario || 0)
+    if (userPermiso < 2) {
+      return res.status(403).json({ success: false, message: 'Acceso denegado. Se requiere nivel Central o Superadministrador.' })
+    }
+
+    const { status } = req.body
+    if (status === undefined || status === null) {
+      return res.status(400).json({ success: false, message: 'El campo status (1 o 0) es requerido.' })
+    }
+
+    const nuevoStatus = status === 1 || status === true || status === '1' || status === 'true' ? 1 : 0
+    const { affectedIds } = await toggleAllDistritosStatus(nuevoStatus)
+
+    if (nuevoStatus === 0 && affectedIds.length > 0) {
+      affectedIds.forEach((uid) => {
+        try {
+          desconectarUsuario(uid, 'Las cuentas distritales han sido desactivadas temporalmente por la Administración.')
+        } catch {}
+      })
+    }
+
+    return res.json({
+      success: true,
+      message: nuevoStatus === 1
+        ? `Se activaron correctamente ${affectedIds.length} cuentas distritales.`
+        : `Se desactivaron correctamente ${affectedIds.length} cuentas distritales.`,
+      data: { total: affectedIds.length, status: nuevoStatus }
+    })
   } catch (error) {
     return next(error)
   }

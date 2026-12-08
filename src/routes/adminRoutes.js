@@ -20,7 +20,7 @@ import {
   updateCursoColor, 
   updateVertienteColor 
 } from '../controllers/adminController.js'
-import { getUsuarios, postUsuario, putUsuario, delUsuario, desconectarUsuarioEndpoint } from '../controllers/usuariosController.js'
+import { getUsuarios, postUsuario, putUsuario, delUsuario, desconectarUsuarioEndpoint, toggleDistritosMasivoEndpoint } from '../controllers/usuariosController.js'
 import { getArchivosTree, deleteArchivo, replaceArchivo, downloadFolderZip } from '../controllers/archivosController.js'
 import {
   listAdminFormatos,
@@ -95,6 +95,7 @@ router.post('/config-fechas/sistema-cierre', auth, onlySuperAdmin, saveSistemaCi
 // Rutas de Usuarios
 router.get('/usuarios', auth, isSuperAdmin, getUsuarios)
 router.post('/usuarios', auth, onlySuperAdmin, postUsuario)
+router.put('/usuarios/distritos/status', auth, isSuperAdmin, toggleDistritosMasivoEndpoint)
 router.put('/usuarios/:id', auth, isSuperAdmin, putUsuario)
 router.delete('/usuarios/:id', auth, onlySuperAdmin, delUsuario)
 router.put('/usuarios/:id/desconectar', auth, onlySuperAdmin, desconectarUsuarioEndpoint)

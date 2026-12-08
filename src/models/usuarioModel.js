@@ -192,3 +192,40 @@ export const deleteUsuario = async (id) => {
     WHERE id_usuario = @id
   `)
 }
+
+export const toggleAllDistritosStatus = async (status) => {
+  const pool = await getNewPool()
+  const statusVal = status ? 1 : 0
+  const req = pool.request()
+  req.input('status', sql.Bit, statusVal)
+
+  const distRes = await req.query(`
+    SELECT id_usuario FROM usuarios WHERE id_tipousuario = 1
+  `)
+  const ids = distRes.recordset.map(r => Number(r.id_usuario)).filter(Boolean)
+
+  const updReq = pool.request()
+  updReq.input('status', sql.Bit, statusVal)
+
+  if (statusVal === 0) {
+    await updReq.query(`
+      UPDATE usuarios
+      SET status = 0, fecha_baja = GETDATE(), session_id = NULL
+      WHERE id_tipousuario = 1;
+
+      UPDATE sa
+      SET sa.is_active = 0, sa.fecha_cierre = GETDATE()
+      FROM sesiones_activas sa
+      INNER JOIN usuarios u ON sa.id_usuario = u.id_usuario
+      WHERE u.id_tipousuario = 1 AND sa.is_active = 1;
+    `)
+  } else {
+    await updReq.query(`
+      UPDATE usuarios
+      SET status = 1, fecha_baja = NULL
+      WHERE id_tipousuario = 1;
+    `)
+  }
+
+  return { affectedIds: ids, status: statusVal }
+}
