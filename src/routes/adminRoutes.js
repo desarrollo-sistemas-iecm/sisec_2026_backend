@@ -21,7 +21,7 @@ import {
   updateVertienteColor 
 } from '../controllers/adminController.js'
 import { getUsuarios, postUsuario, putUsuario, delUsuario, desconectarUsuarioEndpoint, toggleDistritosMasivoEndpoint } from '../controllers/usuariosController.js'
-import { getArchivosTree, deleteArchivo, replaceArchivo, downloadFolderZip } from '../controllers/archivosController.js'
+import { getArchivosTree, deleteArchivo, deleteCarpeta, cleanCarpetas, replaceArchivo, downloadFolderZip } from '../controllers/archivosController.js'
 import {
   listAdminFormatos,
   uploadAdminFormato,
@@ -104,6 +104,9 @@ router.put('/usuarios/:id/desconectar', auth, onlySuperAdmin, desconectarUsuario
 router.get('/archivos', auth, isSuperAdmin, getArchivosTree)
 router.get('/archivos/zip', auth, isSuperAdmin, downloadFolderZip)
 router.delete('/archivos', auth, isSuperAdmin, deleteArchivo)
+router.post('/archivos/delete', auth, isSuperAdmin, deleteArchivo)
+router.post('/archivos/delete-folder', auth, onlySuperAdmin, deleteCarpeta)
+router.post('/archivos/clean-folders', auth, onlySuperAdmin, cleanCarpetas)
 router.post('/archivos/replace', auth, isSuperAdmin, upload.fields([{ name: 'archivo', maxCount: 1 }]), replaceArchivo)
 
 // Solicitud de cambio de archivo por el operador
