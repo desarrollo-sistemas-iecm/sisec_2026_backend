@@ -41,6 +41,7 @@ const clasificarEventoApi = (method, subPath, permiso, body = {}) => {
     let desc = 'Operación en captura'
     if (p.includes('/guardar')) desc = 'Guardado / edición de captura y evidencias'
     else if (p.includes('/finalizar')) desc = 'Finalización de acción educativa y carga de encuestas PDF'
+    else if (p.includes('/actualizar')) desc = 'Actualización de acción educativa finalizada'
     else if (p.includes('/encuestas')) desc = 'Registro de encuesta de satisfacción'
     else if (p.startsWith('/uploads')) desc = 'Carga / edición de archivo de evidencia'
     else if (m === 'PUT' || m === 'PATCH') desc = 'Edición en módulo de captura'
