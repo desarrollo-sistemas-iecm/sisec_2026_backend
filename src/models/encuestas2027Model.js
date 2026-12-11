@@ -21,50 +21,57 @@ export const getSiguienteConsecutivoEncuesta = async (id_acciones_educativas) =>
   return 1
 }
 
+/**
+ * Extrae el código distrital (DDXX o CEN) y el folio consecutivo (FNNNN) desde un folio de acción educativa
+ * (soporta formato final F0010-DD01-AE17-251126 y formato legado AE-DD01-2027-F0010) y arma:
+ *   ES-{DDXX|CEN}-{FNNNN}-{NNN}
+ * Ejemplo: ES-DD12-F0001-001
+ */
+export const buildFolioEncuesta = (folioAccion, idDistrito = 1, idAccionFallback = 1, consecutivo = 1) => {
+  const fStr = String(folioAccion || '').trim()
+  const distNum = Number(idDistrito !== undefined && idDistrito !== null ? idDistrito : 1)
+
+  const ddMatch = fStr.match(/\b(DD\d{2}|CEN)\b/i)
+  const distCode = ddMatch
+    ? ddMatch[1].toUpperCase()
+    : (distNum === 0 ? 'CEN' : `DD${String(distNum).padStart(2, '0')}`)
+
+  const fMatch = fStr.match(/\b(F\d{4})\b/i)
+  const fCode = fMatch
+    ? fMatch[1].toUpperCase()
+    : `F${String(idAccionFallback || 1).padStart(4, '0')}`
+
+  const consecutivoStr = String(consecutivo || 1).padStart(3, '0')
+  return `ES-${distCode}-${fCode}-${consecutivoStr}`
+}
+
 export const getSiguienteFolioEncuesta = async (id_acciones_educativas, folioAccionParam = '', id_distrito = 1, consecutivoParam = null) => {
   const pool = await getNewPool()
   let folioAccion = String(folioAccionParam || '').trim()
-  let distNum = Number(id_distrito || 1)
+  let distNum = Number(id_distrito !== undefined && id_distrito !== null ? id_distrito : 1)
 
   if (!folioAccion || folioAccion.toLowerCase().includes('sin folio')) {
     if (id_acciones_educativas) {
       const fRes = await pool.request()
         .input('id', sql.Int, id_acciones_educativas)
         .query(`
-          SELECT ae.folio_accion_educativa, ISNULL(u.id_distrito, 1) AS id_distrito
+          SELECT ae.folio_accion_educativa, ISNULL(u.id_distrito, 0) AS id_distrito
           FROM acciones_educativas ae
           LEFT JOIN usuarios u ON ae.id_usuario = u.id_usuario
           WHERE ae.id_acciones_educativas = @id
         `)
       if (fRes.recordset.length > 0) {
         folioAccion = fRes.recordset[0].folio_accion_educativa || ''
-        distNum = Number(fRes.recordset[0].id_distrito || distNum)
+        distNum = Number(fRes.recordset[0].id_distrito ?? distNum)
       }
     }
-  }
-
-  if (!folioAccion || folioAccion.toLowerCase().includes('sin folio')) {
-    const distStr = String(distNum).padStart(2, '0')
-    const actId = String(id_acciones_educativas || 1).padStart(4, '0')
-    const anioCurrent = new Date().getFullYear()
-    folioAccion = `AE-DD${distStr}-${anioCurrent}-F${actId}`
-  }
-
-  // Transformar prefijo de acción educativa (AE-...) al prefijo de encuesta (EN-...)
-  let baseEncuesta = folioAccion
-  if (baseEncuesta.startsWith('AE-')) {
-    baseEncuesta = 'EN-' + baseEncuesta.substring(3)
-  } else if (!baseEncuesta.startsWith('EN-')) {
-    baseEncuesta = 'EN-' + baseEncuesta
   }
 
   const consecutivo = (consecutivoParam !== null && consecutivoParam !== undefined)
     ? Number(consecutivoParam)
     : await getSiguienteConsecutivoEncuesta(id_acciones_educativas)
 
-  const consecutivoStr = String(consecutivo).padStart(2, '0')
-
-  return `${baseEncuesta}-${consecutivoStr}`
+  return buildFolioEncuesta(folioAccion, distNum, id_acciones_educativas, consecutivo)
 }
 
 export const registrarEncuesta2027 = async (payload) => {
@@ -79,22 +86,26 @@ export const registrarEncuesta2027 = async (payload) => {
   const fRes = await pool.request()
     .input('id', sql.Int, payload.id_acciones_educativas)
     .query(`
-      SELECT ae.folio_accion_educativa, ISNULL(u.id_distrito, 1) AS id_distrito
+      SELECT
+        ae.folio_accion_educativa,
+        ISNULL(u.id_distrito, 0) AS id_distrito,
+        ca.clave_accion,
+        CONVERT(VARCHAR(10), ae.fecha_programada, 120) AS fecha_programada
       FROM acciones_educativas ae
       LEFT JOIN usuarios u ON ae.id_usuario = u.id_usuario
+      LEFT JOIN cat_acciones ca ON ae.id_accion = ca.id_accion
       WHERE ae.id_acciones_educativas = @id
     `)
 
-  if (fRes.recordset.length > 0) {
-    if (!folioAccion) folioAccion = fRes.recordset[0].folio_accion_educativa
-    if (!idDistrito) idDistrito = fRes.recordset[0].id_distrito
+  const rowAcc = fRes.recordset[0]
+  if (rowAcc) {
+    if (!folioAccion) folioAccion = rowAcc.folio_accion_educativa
+    if (idDistrito === null || idDistrito === undefined) idDistrito = rowAcc.id_distrito
   }
-  if (!idDistrito) idDistrito = 1
+  if (idDistrito === null || idDistrito === undefined) idDistrito = 1
   if (!folioAccion) {
-    const distStr = String(idDistrito).padStart(2, '0')
-    const actId = String(payload.id_acciones_educativas).padStart(4, '0')
-    const anioCurrent = new Date().getFullYear()
-    folioAccion = `AE-DD${distStr}-${anioCurrent}-F${actId}`
+    const { getSiguienteFolioAccion } = await import('./captura2027Model.js')
+    folioAccion = await getSiguienteFolioAccion(idDistrito, rowAcc?.clave_accion, rowAcc?.fecha_programada)
     try {
       await pool.request()
         .input('id', sql.Int, payload.id_acciones_educativas)

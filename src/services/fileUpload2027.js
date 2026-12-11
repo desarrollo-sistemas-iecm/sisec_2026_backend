@@ -4,7 +4,7 @@ import path from 'path'
 import fs from 'fs'
 import { env } from '../config/env.js'
 import { getNewPool, sql } from '../config/db.js'
-import { getSiguienteFolioAccion } from '../models/captura2027Model.js'
+import { getSiguienteFolioAccion, getFechaActualCdmxDdmmaa } from '../models/captura2027Model.js'
 
 /**
  * Asegura la existencia de la ruta de carpetas
@@ -71,7 +71,7 @@ export const consolidarCarpetaAccionSiExiste = (idDistrito, idAccion, folioOfici
 }
 
 /**
- * Resuelve y/o asigna atómicamente el folio oficial determinista de la acción educativa (AE-DDXX-2027-FYYYY).
+ * Resuelve y/o asigna atómicamente el folio oficial de la acción educativa (F0010-DD01-AE17-251126).
  * Consulta la base de datos para asegurar congruencia 100% y nunca crear carpetas con el ID interno.
  */
 export const obtenerOAsignarFolioAccion = async (idAccion, idDistritoHint) => {
@@ -87,39 +87,44 @@ export const obtenerOAsignarFolioAccion = async (idAccion, idDistritoHint) => {
     const reqQ = pool.request()
     reqQ.input('id', sql.Int, Number(idAccion))
     const resQ = await reqQ.query(`
-      SELECT ae.folio_accion_educativa, ISNULL(u.id_distrito, 1) AS id_distrito
+      SELECT
+        ae.folio_accion_educativa,
+        ISNULL(u.id_distrito, 0) AS id_distrito,
+        ca.clave_accion,
+        CONVERT(VARCHAR(10), ae.fecha_programada, 120) AS fecha_programada
       FROM acciones_educativas ae
       LEFT JOIN usuarios u ON ae.id_usuario = u.id_usuario
+      LEFT JOIN cat_acciones ca ON ae.id_accion = ca.id_accion
       WHERE ae.id_acciones_educativas = @id
     `)
 
     const row = resQ.recordset[0]
     if (!row) return null
 
-    const dist = row.id_distrito || idDistritoHint || 1
-    let folio = row.folio_accion_educativa
+    const dist = row.id_distrito ?? idDistritoHint ?? 1
+    let folio = String(row.folio_accion_educativa || '').trim()
 
-    if (!folio) {
-      // Si la actividad aún no tenía folio oficial asignado, se le asigna su consecutivo oficial
-      folio = await getSiguienteFolioAccion(dist)
+    if (!folio || folio.toLowerCase() === 'sin folio') {
+      // Si la actividad aún no tenía folio oficial asignado, se le asigna su consecutivo oficial final
+      folio = await getSiguienteFolioAccion(dist, row.clave_accion, row.fecha_programada)
       await pool.request()
         .input('id', sql.Int, Number(idAccion))
         .input('folio', sql.VarChar(30), folio)
         .query(`
           UPDATE acciones_educativas
           SET 
-            folio_accion_educativa = COALESCE(folio_accion_educativa, @folio),
+            folio_accion_educativa = COALESCE(NULLIF(LTRIM(RTRIM(folio_accion_educativa)), ''), @folio),
             id_estado = CASE WHEN id_estado = 1 THEN 2 ELSE id_estado END,
             fecha_modif = GETDATE()
           WHERE id_acciones_educativas = @id
-            AND folio_accion_educativa IS NULL
+            AND (folio_accion_educativa IS NULL OR LTRIM(RTRIM(folio_accion_educativa)) = '' OR LOWER(LTRIM(RTRIM(folio_accion_educativa))) = 'sin folio')
         `)
 
       // Releer para garantizar consistencia atómica
       const rCheck = await pool.request()
         .input('id', sql.Int, Number(idAccion))
         .query('SELECT folio_accion_educativa FROM acciones_educativas WHERE id_acciones_educativas = @id')
-      folio = rCheck.recordset[0]?.folio_accion_educativa || folio
+      folio = String(rCheck.recordset[0]?.folio_accion_educativa || '').trim() || folio
     }
 
     // Auto-consolidar por si existiera residuo en disco con el id antiguo
@@ -133,16 +138,17 @@ export const obtenerOAsignarFolioAccion = async (idAccion, idDistritoHint) => {
 }
 
 /**
- * Resuelve el folio oficial determinista de la acción educativa (AE-DDXX-2027-FYYYY)
+ * Resuelve el folio oficial de la acción educativa (acepta nuevo formato F0010-DD01-AE17-251126 y legado AE-...)
  */
 export const resolveFolioAccion = (idDistrito, idAccion, folioFromBody) => {
-  if (folioFromBody && typeof folioFromBody === 'string' && folioFromBody.trim().startsWith('AE-')) {
-    return folioFromBody.trim()
+  const clean = typeof folioFromBody === 'string' ? folioFromBody.trim() : ''
+  if (clean && (/^F\d{4}-/i.test(clean) || /^AE-/i.test(clean))) {
+    return clean
   }
-  const formattedDistrito = String(idDistrito || 1).padStart(2, '0')
+  const distCode = Number(idDistrito) === 0 ? 'CEN' : `DD${String(idDistrito || 1).padStart(2, '0')}`
   const formattedId = String(idAccion || 1).padStart(4, '0')
-  const anioCur = new Date().getFullYear()
-  return `AE-DD${formattedDistrito}-${anioCur}-F${formattedId}`
+  const { ddmmaa } = getFechaActualCdmxDdmmaa()
+  return `F${formattedId}-${distCode}-AE00-${ddmmaa}`
 }
 
 /**
@@ -167,14 +173,18 @@ const storage2027 = multer.diskStorage({
       }
 
       // 2. Si venía en el cuerpo explícitamente y es un folio oficial válido
-      if (!folioAccion && req.body?.folio_accion_educativa && typeof req.body.folio_accion_educativa === 'string' && req.body.folio_accion_educativa.trim().startsWith('AE-')) {
-        folioAccion = req.body.folio_accion_educativa.trim()
+      const bodyFolio = typeof req.body?.folio_accion_educativa === 'string' ? req.body.folio_accion_educativa.trim() : ''
+      if (!folioAccion && bodyFolio && (/^F\d{4}-/i.test(bodyFolio) || /^AE-/i.test(bodyFolio))) {
+        folioAccion = bodyFolio
       }
 
       // 3. Fallback de emergencia
       if (!folioAccion) {
         folioAccion = resolveFolioAccion(idDistrito, idAccion, null)
       }
+
+      req.folio_accion_educativa = folioAccion
+      req.id_distrito_accion = idDistrito
 
       let folderPath = resolveAccionFolderPath(idDistrito, folioAccion)
 
@@ -191,14 +201,15 @@ const storage2027 = multer.diskStorage({
   },
   filename: (req, file, cb) => {
     const ext = path.extname(file.originalname).toLowerCase()
-    let prefix = 'archivo'
-    if (file.fieldname === 'formato_registro_accion_pdf') prefix = 'FORMATO_1_REGISTRO'
-    if (file.fieldname === 'formato_asistencia_accion_pdf') prefix = 'FORMATO_2_ASISTENCIA'
-    if (file.fieldname === 'evidencia_fotografia') prefix = 'EVIDENCIA_FOTOGRAFICA'
-    if (file.fieldname === 'encuesta_satisfaccion_pdf') prefix = 'ENCUESTAS_CONSOLIDADAS'
+    const folioClean = String(req.folio_accion_educativa || 'SIN_FOLIO').trim().replace(/[^a-zA-Z0-9_-]/g, '_')
+    let tipo = 'DOC'
+    if (file.fieldname === 'formato_registro_accion_pdf') tipo = 'F1'
+    if (file.fieldname === 'formato_asistencia_accion_pdf') tipo = 'F2'
+    if (file.fieldname === 'evidencia_fotografia') tipo = 'EF'
+    if (file.fieldname === 'encuesta_satisfaccion_pdf') tipo = 'ES'
 
-    const timestamp = Date.now()
-    cb(null, `${prefix}_${timestamp}${ext}`)
+    // Formato oficial: F1-F0010-DD01-AE17-251126.pdf | EF-F0010-DD01-AE17-251126.jpg | ES-F0010-DD01-AE17-251126.pdf
+    cb(null, `${tipo}-${folioClean}${ext}`)
   }
 })
 
