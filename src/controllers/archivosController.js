@@ -214,6 +214,157 @@ export const deleteArchivo = async (req, res, next) => {
   }
 }
 
+export const deleteCarpeta = async (req, res, next) => {
+  try {
+    const rol = Number(req.user?.permiso || req.user?.idpermiso || req.user?.id_tipousuario || 1)
+    if (rol !== 3) {
+      return res.status(403).json({
+        success: false,
+        message: 'Acceso restringido: Solo el Super Administrador puede eliminar carpetas del repositorio.'
+      })
+    }
+
+    const { folderpath, confirmationWord, motivo } = req.body
+    if (String(confirmationWord || '').trim().toUpperCase() !== 'ELIMINAR') {
+      return res.status(400).json({
+        success: false,
+        message: 'Reto de seguridad no superado. Debes escribir la palabra exacta "ELIMINAR" para confirmar.'
+      })
+    }
+
+    const baseDir = await getBase2027Dir()
+    const cleanPath = sanitizePath(folderpath)
+    if (!cleanPath || cleanPath === '.' || cleanPath === '..') {
+      return res.status(400).json({
+        success: false,
+        message: 'No es posible eliminar el directorio raíz del repositorio.'
+      })
+    }
+
+    const targetPath = path.resolve(baseDir, cleanPath)
+    if (!targetPath.startsWith(baseDir + path.sep) || targetPath === baseDir) {
+      return res.status(403).json({ success: false, message: 'Ruta no permitida.' })
+    }
+
+    let stats
+    try {
+      stats = await fs.stat(targetPath)
+    } catch (e) {
+      return res.status(404).json({ success: false, message: 'La carpeta solicitada no existe.' })
+    }
+
+    if (!stats.isDirectory()) {
+      return res.status(400).json({ success: false, message: 'La ruta indicada no corresponde a una carpeta.' })
+    }
+
+    await fs.rm(targetPath, { recursive: true, force: true })
+
+    const idUsuario = req.user?.idusuario || req.user?.id_usuario || 1
+    const ipOrigen = req.ip || req.connection?.remoteAddress || '127.0.0.1'
+    const ddMatch = cleanPath.match(/DD0?(\d+)/i)
+    const idDistritoPath = ddMatch ? Number(ddMatch[1]) : null
+    const nombreCarpeta = path.basename(cleanPath)
+
+    await registrarBitacoraArchivo({
+      id_usuario: idUsuario,
+      id_distrito: idDistritoPath,
+      tipo_archivo: 'CARPETA',
+      accion: 'ELIMINACION',
+      ruta_archivo: `2027/${cleanPath}`,
+      nombre_archivo: nombreCarpeta,
+      motivo: motivo || 'Eliminación de carpeta por Super Administrador para regeneración limpia',
+      confirmacion_seguridad: 'ELIMINAR',
+      ip_address: ipOrigen,
+      user_agent: req.headers['user-agent'] || ''
+    })
+
+    await crearNotificacion({
+      tipo: 'archivo_actualizado',
+      titulo: 'Carpeta eliminada por Super Administrador',
+      mensaje: `La carpeta ${nombreCarpeta} (2027/${cleanPath}) fue eliminada del repositorio por el Super Administrador.`,
+      idsede_origen: 0,
+      idsede_destino: 0,
+      idusuario_destino: 0
+    })
+
+    return res.json({
+      success: true,
+      message: `Carpeta "${nombreCarpeta}" eliminada correctamente. Se volverá a generar automáticamente al subir nuevos expedientes.`
+    })
+  } catch (error) {
+    return next(error)
+  }
+}
+
+export const cleanCarpetas = async (req, res, next) => {
+  try {
+    const rol = Number(req.user?.permiso || req.user?.idpermiso || req.user?.id_tipousuario || 1)
+    if (rol !== 3) {
+      return res.status(403).json({
+        success: false,
+        message: 'Acceso restringido: Solo el Super Administrador puede vaciar carpetas del repositorio.'
+      })
+    }
+
+    const { parentFolder = '', confirmationWord, motivo } = req.body
+    if (String(confirmationWord || '').trim().toUpperCase() !== 'ELIMINAR') {
+      return res.status(400).json({
+        success: false,
+        message: 'Reto de seguridad no superado. Debes escribir la palabra exacta "ELIMINAR" para confirmar.'
+      })
+    }
+
+    const baseDir = await getBase2027Dir()
+    const cleanParent = sanitizePath(parentFolder)
+    const targetParent = cleanParent ? path.resolve(baseDir, cleanParent) : baseDir
+
+    if (targetParent !== baseDir && !targetParent.startsWith(baseDir + path.sep)) {
+      return res.status(403).json({ success: false, message: 'Ruta no permitida.' })
+    }
+
+    let entries = []
+    try {
+      entries = await fs.readdir(targetParent, { withFileTypes: true })
+    } catch (e) {
+      return res.status(404).json({ success: false, message: 'El directorio indicado no existe.' })
+    }
+
+    const dirs = entries.filter((e) => e.isDirectory())
+    let eliminadas = 0
+    for (const dir of dirs) {
+      const fullPath = path.join(targetParent, dir.name)
+      await fs.rm(fullPath, { recursive: true, force: true })
+      eliminadas++
+    }
+
+    const idUsuario = req.user?.idusuario || req.user?.id_usuario || 1
+    const ipOrigen = req.ip || req.connection?.remoteAddress || '127.0.0.1'
+    const ddMatch = cleanParent.match(/DD0?(\d+)/i)
+    const idDistritoPath = ddMatch ? Number(ddMatch[1]) : null
+
+    await registrarBitacoraArchivo({
+      id_usuario: idUsuario,
+      id_distrito: idDistritoPath,
+      tipo_archivo: 'CARPETA',
+      accion: 'ELIMINACION',
+      ruta_archivo: cleanParent ? `2027/${cleanParent}/*` : '2027/*',
+      nombre_archivo: `${eliminadas} carpetas`,
+      motivo: motivo || 'Limpieza masiva de carpetas por Super Administrador para regeneración limpia',
+      confirmacion_seguridad: 'ELIMINAR',
+      ip_address: ipOrigen,
+      user_agent: req.headers['user-agent'] || ''
+    })
+
+    return res.json({
+      success: true,
+      eliminadas,
+      message: `Se eliminaron ${eliminadas} carpeta(s) correctamente. Se volverán a generar automáticamente con el nuevo formato.`
+    })
+  } catch (error) {
+    return next(error)
+  }
+}
+
 export const replaceArchivo = async (req, res, next) => {
   try {
     const rol = Number(req.user?.permiso || req.user?.idpermiso || req.user?.id_tipousuario || 1)
@@ -319,8 +470,8 @@ export const downloadFolderZip = async (req, res, next) => {
       // Estamos en un distrito específico (ej. DD1)
       const dd = cleanFolder.toUpperCase()
       zipName = `ACCIONES_EDUCATIVAS_${dd}_2027.zip`
-    } else if (/^DD\d+\/AE-/i.test(cleanFolder)) {
-      // Estamos dentro de una acción específica (ej. DD1/AE-DD01-2027-0001)
+    } else if (/^(DD\d+|CEN)\/(F\d{4}-|AE-)/i.test(cleanFolder)) {
+      // Estamos dentro de una acción específica (ej. DD1/F0001-DD01-AE17-251126)
       const parts = cleanFolder.split('/')
       zipName = `EXPEDIENTE_${parts[1].toUpperCase()}.zip`
     } else if (cleanFolder) {
