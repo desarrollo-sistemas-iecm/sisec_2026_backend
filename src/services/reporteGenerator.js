@@ -28,7 +28,7 @@ function getContrastColor(hexColor) {
  */
 export const generarXLSX = async (titulo, columnas, datos, meta = {}, summaryRows = 0) => {
   const workbook  = new ExcelJS.Workbook()
-  workbook.creator   = 'SISEC CC 2026'
+  workbook.creator   = 'SISEAEEC — IECM'
   workbook.created   = new Date()
   workbook.modified  = new Date()
 
@@ -189,7 +189,7 @@ export const generarXLSX = async (titulo, columnas, datos, meta = {}, summaryRow
  */
 export const generarExcelAcciones = async (titulo, registros, meta = {}) => {
   const workbook = new ExcelJS.Workbook()
-  workbook.creator = 'SISEC CC 2026 / 2027'
+  workbook.creator = 'SISEAEEC — IECM'
   workbook.created = new Date()
 
   const worksheet = workbook.addWorksheet('Acciones Educativas', {
@@ -466,7 +466,7 @@ export const generarExcelAcciones = async (titulo, registros, meta = {}) => {
  */
 export const generarExcelEncuestas = async (titulo, registros, meta = {}) => {
   const workbook = new ExcelJS.Workbook()
-  workbook.creator = 'SISEC CC 2026 / 2027'
+  workbook.creator = 'SISEAEEC — IECM'
   workbook.created = new Date()
 
   const worksheet = workbook.addWorksheet('Encuestas de Satisfacción', {
@@ -636,7 +636,7 @@ export const generarExcelEncuestas = async (titulo, registros, meta = {}) => {
  */
 export const generarExcelHistorico = async (titulo, registros, meta = {}) => {
   const workbook = new ExcelJS.Workbook()
-  workbook.creator = 'SISEC CC 2026'
+  workbook.creator = 'SISEAEEC — IECM'
   workbook.created = new Date()
 
   const worksheet = workbook.addWorksheet('Histórico Talleres', {

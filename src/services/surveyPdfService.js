@@ -56,7 +56,7 @@ export const generateSurveyPdf = async ({
       doc.fillColor('#FFFFFF').fontSize(14).font('Helvetica-Bold')
          .text('INSTITUTO ELECTORAL DE LA CIUDAD DE MÉXICO', 50, 52, { align: 'center', width: 495 })
       doc.fontSize(10).font('Helvetica')
-         .text('Sistema de Seguimiento a Acciones de Educación Cívica (SISEC 2027)', 50, 72, { align: 'center', width: 495 })
+         .text('Sistema de Seguimiento de Acciones Educativas en materia de Educación Cívica (SISEAEEC)', 50, 72, { align: 'center', width: 495 })
       doc.text('CUESTIONARIO INDIVIDUAL DE SATISFACCIÓN', 50, 86, { align: 'center', width: 495 })
 
       doc.moveDown(3)
@@ -121,7 +121,7 @@ export const generateSurveyPdf = async ({
 
       // Pie de página con código de verificación
       doc.fontSize(7).fillColor('#94A3B8')
-         .text(`Documento generado electrónicamente por SISEC 2027 • Folio Único: ${folio_encuesta || 'N/A'} • Archivo: ${fileName}`, 40, 780, { align: 'center', width: 515 })
+         .text(`Documento generado electrónicamente por SISEAEEC • Folio Único: ${folio_encuesta || 'N/A'} • Archivo: ${fileName}`, 40, 780, { align: 'center', width: 515 })
 
       doc.end()
 

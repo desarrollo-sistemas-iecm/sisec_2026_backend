@@ -40,7 +40,7 @@ const startServer = async () => {
     const serverUrl = env.appUrl || `http://localhost:${env.port}`
 
     logger.info('╔══════════════════════════════════════╗')
-    logger.info('║     SISEC CC 2026 — Backend API      ║')
+    logger.info('║       SISEAEEC — Backend API         ║')
     logger.info('╚══════════════════════════════════════╝')
     logger.info(`🌐 Ambiente         : ${env.nodeEnv}`)
     logger.info(`🚀 Servidor         : ${serverUrl}`)
