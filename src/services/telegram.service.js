@@ -66,7 +66,7 @@ export async function enviarResumenActividad(turno = null) {
   // Formato exacto e intuitivo solicitado
   const mensaje = 
     `${emoji} [${ambiente.toUpperCase()}]\n` +
-    ` SICECyCC 2027\n` +
+    ` SISEAEEC\n` +
     `🕐 Fecha y Hora: ${fechaStr} ${horaStr}\n` +
     `🏷️ Corte: ${corteTexto}\n\n` +
     `✅ Acciones Totales: ${totalAcciones}\n` +
@@ -178,7 +178,7 @@ export async function enviarAlertaWarn(message) {
   const horaStr = now.toLocaleTimeString('es-MX', { timeZone: 'America/Mexico_City', hour12: false });
 
   const mensaje = `${emoji} <b>[${ambiente.toUpperCase()}]</b>\n` +
-    `⚠️ <b>Aviso / Advertencia - SICEC 2027</b>\n` +
+    `⚠️ <b>Aviso / Advertencia - SISEAEEC</b>\n` +
     `🕐 <b>Fecha y Hora:</b> ${fechaStr} ${horaStr}\n\n` +
     `<pre>${escapeHtml(sanitizeErrorText(message))}</pre>`;
 

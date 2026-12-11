@@ -123,7 +123,7 @@ export const generarReporte = async (req, res, next) => {
         })
       }
       const workbook = await generarExcelAcciones(titulo, registros, meta)
-      const fileName = `Reporte_Acciones_Educativas_${fechaStamp}.xlsx`
+      const fileName = `SISEAEEC_Reporte_Acciones_Educativas_${fechaStamp}.xlsx`
 
       res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
       res.setHeader('Content-Disposition', `attachment; filename="${fileName}"`)
@@ -141,7 +141,7 @@ export const generarReporte = async (req, res, next) => {
         })
       }
       const workbook = await generarExcelEncuestas(titulo, registros, meta)
-      const fileName = `Reporte_Encuestas_Satisfaccion_${fechaStamp}.xlsx`
+      const fileName = `SISEAEEC_Reporte_Encuestas_Satisfaccion_${fechaStamp}.xlsx`
 
       res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
       res.setHeader('Content-Disposition', `attachment; filename="${fileName}"`)
@@ -159,7 +159,7 @@ export const generarReporte = async (req, res, next) => {
         })
       }
       const workbook = await generarExcelHistorico(titulo, registros, meta)
-      const fileName = `Reporte_Historico_Talleres_Intervenciones_${fechaStamp}.xlsx`
+      const fileName = `SISEAEEC_Reporte_Historico_Talleres_Intervenciones_${fechaStamp}.xlsx`
 
       res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
       res.setHeader('Content-Disposition', `attachment; filename="${fileName}"`)
@@ -188,7 +188,7 @@ export const generarReporte = async (req, res, next) => {
     }
 
     const workbook = await generarXLSX(titulo, columnas, filas, meta, summaryRows)
-    const fileName = `SISEC_${tipoNum}_${fechaStamp}.xlsx`
+    const fileName = `SISEAEEC_${tipoNum}_${fechaStamp}.xlsx`
 
     logQuery(
       `📊 REPORTE GENERADO ➜ Tipo: ${tipoNum} | Registros: ${filas.length} — ${userTag(req.user)}`

@@ -64,12 +64,15 @@ export const descargarManual = async (req, res, next) => {
       return res.status(403).json({ success: false, message: 'El manual de usuario no está habilitado actualmente.' })
     }
 
-    const filePath = path.resolve(env.uploadPath, 'Manual_SISEC_CC_2026.pdf')
+    let filePath = path.resolve(env.uploadPath, 'Manual_SISEAEEC.pdf')
+    if (!fs.existsSync(filePath)) {
+      filePath = path.resolve(env.uploadPath, 'Manual_SISEC_CC_2026.pdf')
+    }
     if (!fs.existsSync(filePath)) {
       return res.status(404).json({ success: false, message: 'Archivo de manual no encontrado en el servidor.' })
     }
 
-    return res.download(filePath, 'Manual_SISEC_CC_2026.pdf')
+    return res.download(filePath, 'Manual_SISEAEEC.pdf')
   } catch (error) {
     return next(error)
   }
