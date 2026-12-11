@@ -40,7 +40,10 @@ export const generateSurveyPdf = async ({
       
       const cleanFecha = (fecha ? new Date(fecha) : new Date()).toISOString().slice(0, 10)
       const cleanClave = (clave_accion || 'AE').replace(/[^a-zA-Z0-9_-]/g, '_')
-      const fileName = `E${consecutivo_encuesta || 1}-${cleanClave}-DD${id_distrito || 1}-${cleanFecha}.pdf`
+      const cleanFolioEnc = String(folio_encuesta || '').trim().replace(/[^a-zA-Z0-9_-]/g, '_')
+      const fileName = cleanFolioEnc
+        ? `${cleanFolioEnc}.pdf`
+        : `ES-DD${String(id_distrito || 1).padStart(2, '0')}-${cleanClave}-${String(consecutivo_encuesta || 1).padStart(3, '0')}.pdf`
       const filePath = path.join(encuestasFolder, fileName)
 
       const doc = new PDFDocument({ size: 'A4', margin: 40 })

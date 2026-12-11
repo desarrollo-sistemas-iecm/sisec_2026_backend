@@ -52,27 +52,80 @@ export const getCapturaByAccion = async (id_acciones_educativas) => {
   return result.recordset[0] || null
 }
 
-export const getSiguienteFolioAccion = async (id_distrito, anio = null) => {
+/**
+ * Obtiene la fecha actual en horario CDMX (America/Mexico_City) en formato ddmmaa (6 dígitos).
+ * Ej: 2026-12-10 -> { ddmmaa: '101226', anio: 2026, yy: '26' }
+ */
+export const getFechaActualCdmxDdmmaa = () => {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'America/Mexico_City',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit'
+  }).formatToParts(new Date())
+  const yyyy = parts.find(p => p.type === 'year')?.value || String(new Date().getFullYear())
+  const mm = parts.find(p => p.type === 'month')?.value || String(new Date().getMonth() + 1).padStart(2, '0')
+  const dd = parts.find(p => p.type === 'day')?.value || String(new Date().getDate()).padStart(2, '0')
+  const yy = yyyy.slice(-2)
+  return { ddmmaa: `${dd}${mm}${yy}`, anio: Number(yyyy), yy }
+}
+
+/**
+ * Formatea una fecha YYYY-MM-DD (o Date) a ddmmaa (6 dígitos). Si no se pasa fecha, usa hoy en CDMX.
+ */
+export const formatFechaDdmmaa = (fechaInput = null) => {
+  if (fechaInput) {
+    const str = fechaInput instanceof Date
+      ? fechaInput.toISOString().split('T')[0]
+      : String(fechaInput).split('T')[0]
+    const parts = str.split('-')
+    if (parts.length === 3 && parts[0].length === 4) {
+      const yy = parts[0].slice(-2)
+      const mm = parts[1].padStart(2, '0')
+      const dd = parts[2].padStart(2, '0')
+      return { ddmmaa: `${dd}${mm}${yy}`, anio: Number(parts[0]), yy }
+    }
+  }
+  return getFechaActualCdmxDdmmaa()
+}
+
+/**
+ * Genera el folio oficial final de Acción Educativa:
+ *   F{NNNN}-{DDXX|CEN}-{CLAVE_SIN_GUION}-{ddmmaa}
+ * Ejemplo: F0001-DD25-AE01-101226
+ * - Consecutivo distrital independiente por cada una de las 33 DD (o CEN), reiniciado cada inicio de año.
+ * - Fecha ddmmaa: día en que se genera/captura el folio en horario CDMX (America/Mexico_City).
+ */
+export const getSiguienteFolioAccion = async (id_distrito, claveAccion = 'AE00') => {
   const pool = await getNewPool()
   const distNum = Number(id_distrito !== undefined && id_distrito !== null ? id_distrito : 1)
-  const distStr = String(distNum).padStart(2, '0')
-  const year = anio || new Date().getFullYear()
-  const prefix = distNum === 0 ? `AE-CEN-${year}-F` : `AE-DD${distStr}-${year}-F`
+  const distCode = distNum === 0 ? 'CEN' : `DD${String(distNum).padStart(2, '0')}`
+  const claveClean = String(claveAccion || 'AE00').trim().toUpperCase().replace(/[^A-Z0-9]/g, '') || 'AE00'
+  const { ddmmaa, anio, yy } = getFechaActualCdmxDdmmaa()
 
   const req = pool.request()
   req.input('distrito', sql.Int, distNum)
-  req.input('prefixPattern', sql.VarChar(30), `${prefix}%`)
+  req.input('newPattern', sql.VarChar(30), `F____-${distCode}-%-____${yy}`)
+  req.input('legacyPattern', sql.VarChar(30), `AE-${distCode}-${anio}-F%`)
 
   const result = await req.query(`
-    SELECT ISNULL(MAX(TRY_CAST(RIGHT(ae.folio_accion_educativa, 4) AS INT)), 0) + 1 AS siguiente
+    SELECT ISNULL(MAX(
+      CASE
+        WHEN ae.folio_accion_educativa LIKE @newPattern
+          THEN TRY_CAST(SUBSTRING(ae.folio_accion_educativa, 2, 4) AS INT)
+        WHEN ae.folio_accion_educativa LIKE @legacyPattern
+          THEN TRY_CAST(RIGHT(ae.folio_accion_educativa, 4) AS INT)
+        ELSE 0
+      END
+    ), 0) + 1 AS siguiente
     FROM acciones_educativas ae
     INNER JOIN usuarios u ON ae.id_usuario = u.id_usuario
-    WHERE u.id_distrito = @distrito
-      AND ae.folio_accion_educativa LIKE @prefixPattern
+    WHERE ISNULL(u.id_distrito, 0) = @distrito
+      AND (ae.folio_accion_educativa LIKE @newPattern OR ae.folio_accion_educativa LIKE @legacyPattern)
   `)
 
   const siguiente = Number(result.recordset[0]?.siguiente || 1)
-  return `${prefix}${String(siguiente).padStart(4, '0')}`
+  return `F${String(siguiente).padStart(4, '0')}-${distCode}-${claveClean}-${ddmmaa}`
 }
 
 export const guardarCapturaInicial = async (id_acciones_educativas, payload, filenames, id_distrito) => {
@@ -82,13 +135,18 @@ export const guardarCapturaInicial = async (id_acciones_educativas, payload, fil
   `)
 
   if (checkTable.recordset.length > 0) {
-    // 1. Obtener si la acción ya tiene folio asignado o el distrito real del usuario que la creó
+    // 1. Obtener si la acción ya tiene folio asignado, distrito real, clave y fecha programada
     const reqCheck = pool.request()
     reqCheck.input('id', sql.Int, id_acciones_educativas)
     const checkRes = await reqCheck.query(`
-      SELECT ae.folio_accion_educativa, u.id_distrito
+      SELECT
+        ae.folio_accion_educativa,
+        ISNULL(u.id_distrito, 0) AS id_distrito,
+        ca.clave_accion,
+        CONVERT(VARCHAR(10), ae.fecha_programada, 120) AS fecha_programada
       FROM acciones_educativas ae
       INNER JOIN usuarios u ON ae.id_usuario = u.id_usuario
+      LEFT JOIN cat_acciones ca ON ae.id_accion = ca.id_accion
       WHERE ae.id_acciones_educativas = @id
     `)
 
@@ -97,9 +155,9 @@ export const guardarCapturaInicial = async (id_acciones_educativas, payload, fil
       ? rowAccion.id_distrito
       : (id_distrito !== undefined && id_distrito !== null ? id_distrito : 1)
 
-    let folioFinal = rowAccion?.folio_accion_educativa
-    if (!folioFinal) {
-      folioFinal = await getSiguienteFolioAccion(distritoReal)
+    let folioFinal = String(rowAccion?.folio_accion_educativa || '').trim()
+    if (!folioFinal || folioFinal.toLowerCase() === 'sin folio') {
+      folioFinal = await getSiguienteFolioAccion(distritoReal, rowAccion?.clave_accion, rowAccion?.fecha_programada)
     }
 
     // 2. Asignar folio inmutable y actualizar estado a Capturada (2)
@@ -109,7 +167,11 @@ export const guardarCapturaInicial = async (id_acciones_educativas, payload, fil
     await reqAccion.query(`
       UPDATE acciones_educativas
       SET 
-        folio_accion_educativa = COALESCE(folio_accion_educativa, @folio),
+        folio_accion_educativa = CASE
+          WHEN folio_accion_educativa IS NULL OR LTRIM(RTRIM(folio_accion_educativa)) = '' OR LOWER(LTRIM(RTRIM(folio_accion_educativa))) = 'sin folio'
+            THEN @folio
+          ELSE folio_accion_educativa
+        END,
         id_estado = CASE WHEN id_estado = 1 THEN 2 ELSE id_estado END,
         fecha_modif = GETDATE()
       WHERE id_acciones_educativas = @id
@@ -262,4 +324,59 @@ export const finalizarAccion = async (id_acciones_educativas, archivoEncuestas) 
 
   // Fallback
   return { id_estado: 3, estado_accion: 'Finalizada' }
+}
+
+/**
+ * Actualiza una acción educativa en estado Finalizada (id_estado = 3).
+ * - En mes vigente (omitirMatriz = false): actualiza modalidad, fecha, hora inicio, hora fin, matriz completa y cualquiera de los 3 archivos.
+ * - En mes pasado habilitado (omitirMatriz = true): actualiza ÚNICAMENTE modalidad, fecha, hora inicio, hora fin y cualquiera de los 3 archivos, preservando intacta la matriz.
+ */
+export const actualizarCapturaFinalizada = async (id_acciones_educativas, payload, filenames, { omitirMatriz = false } = {}) => {
+  const pool = await getNewPool()
+  const reqCap = pool.request()
+  reqCap.input('id_acciones_educativas', sql.Int, Number(id_acciones_educativas))
+  reqCap.input('modalidad', sql.Bit, Number(payload.modalidad) ? 1 : 0)
+  reqCap.input('fecha_realizacion_accion', sql.DateTime, payload.fecha_realizacion_accion || new Date())
+  reqCap.input('duracion_hora', sql.VarChar(5), String(payload.duracion_hora || '01:00').slice(0, 5))
+  reqCap.input('duracion_real_actividad', sql.VarChar(5), String(payload.duracion_real_actividad || '01:00').slice(0, 5))
+  reqCap.input('formato_registro_accion_pdf', sql.VarChar(255), filenames.formato_registro_accion_pdf || null)
+  reqCap.input('formato_asistencia_accion_pdf', sql.VarChar(255), filenames.formato_asistencia_accion_pdf || null)
+  reqCap.input('evidencia_fotografia', sql.VarChar(255), filenames.evidencia_fotografia || null)
+  reqCap.input('encuesta_satisfaccion_pdf', sql.VarChar(255), filenames.encuesta_satisfaccion_pdf || null)
+
+  let matrizSetSql = ''
+  if (!omitirMatriz) {
+    const generos = ['mujeres', 'hombres', 'no_binario', 'Otro', 'prefiero_no_decirlo']
+    const setParts = []
+    for (const g of generos) {
+      for (let i = 1; i <= 6; i++) {
+        const key = `G_${g}_${i}`
+        reqCap.input(key, sql.Int, Number(payload[key] || 0))
+        setParts.push(`${key} = @${key}`)
+      }
+    }
+    matrizSetSql = `${setParts.join(',\n          ')},`
+  }
+
+  await reqCap.query(`
+    UPDATE captura
+    SET
+      modalidad = @modalidad,
+      fecha_realizacion_accion = @fecha_realizacion_accion,
+      duracion_hora = @duracion_hora,
+      duracion_real_actividad = @duracion_real_actividad,
+      ${matrizSetSql}
+      formato_registro_accion_pdf = COALESCE(@formato_registro_accion_pdf, formato_registro_accion_pdf),
+      formato_asistencia_accion_pdf = COALESCE(@formato_asistencia_accion_pdf, formato_asistencia_accion_pdf),
+      evidencia_fotografia = COALESCE(@evidencia_fotografia, evidencia_fotografia),
+      encuesta_satisfaccion_pdf = COALESCE(@encuesta_satisfaccion_pdf, encuesta_satisfaccion_pdf),
+      fecha_modif = GETDATE()
+    WHERE id_acciones_educativas = @id_acciones_educativas;
+
+    UPDATE acciones_educativas
+    SET fecha_modif = GETDATE()
+    WHERE id_acciones_educativas = @id_acciones_educativas;
+  `)
+
+  return { id_estado: 3, estado_accion: 'Finalizada', matriz_bloqueada: omitirMatriz }
 }
