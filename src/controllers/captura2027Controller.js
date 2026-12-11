@@ -3,7 +3,7 @@ import path from 'path'
 import fs from 'fs'
 import { env } from '../config/env.js'
 import { getNewPool, sql } from '../config/db.js'
-import { getCapturaByAccion, guardarCapturaInicial, finalizarAccion } from '../models/captura2027Model.js'
+import { getCapturaByAccion, guardarCapturaInicial, finalizarAccion, actualizarCapturaFinalizada } from '../models/captura2027Model.js'
 import { registrarEncuesta2027, listEncuestasPorAccion, getSiguienteFolioEncuesta, getSiguienteConsecutivoEncuesta } from '../models/encuestas2027Model.js'
 import { isFechaHabilitada } from '../models/configFechasModel.js'
 import { getIo } from '../socket.js'
@@ -207,11 +207,115 @@ export const postFinalizarAccionEndpoint = async (req, res, next) => {
 
     return res.json({
       success: true,
-      message: '¡Acción educativa finalizada con éxito! El expediente ha sido cerrado para edición.',
+      message: 'Acción educativa finalizada con éxito.',
       data: result
     })
   } catch (error) {
     logger.error(`[CAPTURA_2027] Error al finalizar acción: ${error.message}`)
+    return next(error)
+  }
+}
+
+/**
+ * Actualizar acción educativa finalizada (id_estado = 3):
+ * - Si pertenece al mes vigente: actualiza modalidad, fecha, hora inicio, hora fin, matriz y archivos.
+ * - Si pertenece a un mes pasado habilitado por excepción: actualiza modalidad, fecha, hora inicio, hora fin y los 3 archivos;
+ *   NO permite modificar la matriz sociodemográfica en esa habilitación extemporánea.
+ */
+export const putActualizarCapturaEndpoint = async (req, res, next) => {
+  try {
+    const { id } = req.params
+    const authCheck = await validarAccesoDistritoAccion(id, req.user)
+    if (!authCheck.permitido) {
+      return res.status(authCheck.notFound ? 404 : 403).json({ success: false, message: authCheck.message })
+    }
+
+    const userPermiso = Number(req.user?.permiso || req.user?.idpermiso || req.user?.id_tipousuario || 1)
+    const id_distrito = req.user?.idsede || req.user?.id_distrito || 1
+
+    const poolCheck = await getNewPool()
+    const accionCheckRes = await poolCheck.request()
+      .input('id', sql.Int, Number(id))
+      .query(`
+        SELECT
+          ae.id_estado,
+          ae.folio_accion_educativa,
+          CONVERT(VARCHAR(10), ae.fecha_programada, 120) AS fecha_programada,
+          ISNULL(u.id_distrito, 0) AS id_distrito
+        FROM acciones_educativas ae
+        LEFT JOIN usuarios u ON ae.id_usuario = u.id_usuario
+        WHERE ae.id_acciones_educativas = @id
+      `)
+
+    const accionRow = accionCheckRes.recordset[0]
+    if (!accionRow) {
+      return res.status(404).json({ success: false, message: 'Acción educativa no encontrada.' })
+    }
+
+    const fechaReferencia = accionRow.fecha_programada || req.body.fecha_realizacion_accion
+    const distritoReferencia = accionRow.id_distrito || (userPermiso === 1 ? id_distrito : 0)
+
+    if (fechaReferencia) {
+      const habilitada = await isFechaHabilitada('captura', fechaReferencia, distritoReferencia)
+      if (!habilitada) {
+        return res.status(403).json({
+          success: false,
+          message: `La actividad con fecha ${fechaReferencia} corresponde a un mes cerrado. Se requiere una habilitación activa de Captura para actualizarla.`
+        })
+      }
+    }
+
+    // Determinar en servidor si corresponde a un mes pasado (en cuyo caso la matriz queda bloqueada)
+    let esMesPasado = false
+    if (accionRow.fecha_programada) {
+      const [y, m] = String(accionRow.fecha_programada).split('-').map(Number)
+      const nowParts = new Intl.DateTimeFormat('en-CA', {
+        timeZone: 'America/Mexico_City',
+        year: 'numeric',
+        month: '2-digit'
+      }).formatToParts(new Date())
+      const curY = Number(nowParts.find(p => p.type === 'year')?.value)
+      const curM = Number(nowParts.find(p => p.type === 'month')?.value)
+      if (y < curY || (y === curY && m < curM)) {
+        esMesPasado = true
+      }
+    }
+
+    const files = req.files || {}
+    const filenames = {
+      formato_registro_accion_pdf: files.formato_registro_accion_pdf?.[0]?.filename || null,
+      formato_asistencia_accion_pdf: files.formato_asistencia_accion_pdf?.[0]?.filename || null,
+      evidencia_fotografia: files.evidencia_fotografia?.[0]?.filename || null,
+      encuesta_satisfaccion_pdf: files.encuesta_satisfaccion_pdf?.[0]?.filename || null
+    }
+
+    const result = await actualizarCapturaFinalizada(id, req.body, filenames, {
+      omitirMatriz: esMesPasado
+    })
+
+    try {
+      const io = getIo()
+      io.emit('accion:actualizada', {
+        id_acciones_educativas: Number(id),
+        folio_accion_educativa: accionRow.folio_accion_educativa,
+        id_distrito: distritoReferencia,
+        id_estado: 3,
+        estado_accion: 'Finalizada',
+        matriz_bloqueada: esMesPasado
+      })
+    } catch (wsErr) {
+      // ignore
+    }
+
+    return res.json({
+      success: true,
+      message: esMesPasado
+        ? 'Acción actualizada correctamente (modalidad, fecha, horarios y archivos; matriz preservada por ser mes pasado habilitado).'
+        : 'Acción educativa actualizada correctamente.',
+      data: result
+    })
+  } catch (error) {
+    logger.error(`[CAPTURA_2027] Error al actualizar acción finalizada: ${error.message}`)
     return next(error)
   }
 }

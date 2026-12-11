@@ -6,6 +6,7 @@ import {
   getCapturaDetailEndpoint,
   postGuardarCapturaEndpoint,
   postFinalizarAccionEndpoint,
+  putActualizarCapturaEndpoint,
   postEncuestaAccionEndpoint,
   getEncuestasAccionEndpoint,
   getArchivoCapturaEndpoint
@@ -36,6 +37,19 @@ router.post(
     { name: 'encuesta_satisfaccion_pdf', maxCount: 1 }
   ]),
   postFinalizarAccionEndpoint
+)
+
+// Actualizar acción educativa finalizada (mes vigente: todo editable; mes pasado habilitado: sin matriz)
+router.put(
+  '/:id/actualizar',
+  auth,
+  uploadEvidencias2027.fields([
+    { name: 'formato_registro_accion_pdf', maxCount: 1 },
+    { name: 'formato_asistencia_accion_pdf', maxCount: 1 },
+    { name: 'evidencia_fotografia', maxCount: 1 },
+    { name: 'encuesta_satisfaccion_pdf', maxCount: 1 }
+  ]),
+  putActualizarCapturaEndpoint
 )
 
 // Subflujo de Encuestas (1 Acción : N Encuestas)
