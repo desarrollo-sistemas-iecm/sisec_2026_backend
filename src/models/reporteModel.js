@@ -768,10 +768,10 @@ export const getReporteAccionesEducativas = async (filters) => {
   // Filtro por Distrito / Permiso: Operadores (rol 1) aislados estrictamente a su distrito; Admin (2) y Superadmin (3) acceso global
   if (Number(filters.permiso) < 2) {
     req.input('distritoPermiso', sql.Int, Number(filters.idsede || 1))
-    whereClauses.push('(COALESCE(u.id_distrito, 1) = @distritoPermiso)')
+    whereClauses.push('(ISNULL(u.id_distrito, 0) = @distritoPermiso)')
   } else if (filters.distrito && Number(filters.distrito) > 0) {
     req.input('distrito', sql.Int, Number(filters.distrito))
-    whereClauses.push('(COALESCE(u.id_distrito, 1) = @distrito)')
+    whereClauses.push('(ISNULL(u.id_distrito, 0) = @distrito)')
   }
 
   // Filtro por Fecha (formato 2026-11-23)
@@ -793,7 +793,7 @@ export const getReporteAccionesEducativas = async (filters) => {
     SELECT 
       ae.id_acciones_educativas,
       COALESCE(NULLIF(LTRIM(RTRIM(ae.folio_accion_educativa)), ''), 'Sin folio') AS folio_accion_educativa,
-      COALESCE(u.id_distrito, 1) AS id_distrito,
+      ISNULL(u.id_distrito, 0) AS id_distrito,
       CASE WHEN ae.con_convenio = 1 THEN 'SI' ELSE 'NO' END AS con_convenio_texto,
       COALESCE(cat.clave_accion, '') AS clave_accion,
       COALESCE(cat.nombre_accion, 'Acción Educativa') AS nombre_accion,
@@ -818,8 +818,10 @@ export const getReporteAccionesEducativas = async (filters) => {
       END AS modalidad_texto,
       CONVERT(VARCHAR(10), ae.fecha_programada, 120) AS fecha_programada,
       CASE WHEN c.fecha_realizacion_accion IS NULL THEN '—' ELSE CONVERT(VARCHAR(10), c.fecha_realizacion_accion, 120) END AS fecha_realizacion,
-      COALESCE(c.duracion_hora, ae.hora_programada, '01:00') AS hora_programada,
-      CASE WHEN c.id_captura IS NULL THEN '—' ELSE COALESCE(c.duracion_real_actividad, '01:00') END AS duracion_real,
+      COALESCE(NULLIF(LTRIM(RTRIM(c.duracion_hora)), ''), NULLIF(LTRIM(RTRIM(ae.hora_programada)), ''), '—') AS hora_inicio,
+      COALESCE(NULLIF(LTRIM(RTRIM(c.duracion_hora)), ''), NULLIF(LTRIM(RTRIM(ae.hora_programada)), ''), '—') AS hora_programada,
+      CASE WHEN c.id_captura IS NULL THEN '—' ELSE COALESCE(NULLIF(LTRIM(RTRIM(c.duracion_real_actividad)), ''), '—') END AS hora_fin,
+      CASE WHEN c.id_captura IS NULL THEN '—' ELSE COALESCE(NULLIF(LTRIM(RTRIM(c.duracion_real_actividad)), ''), '—') END AS duracion_real,
       ae.id_estado,
       CASE ae.id_estado
         WHEN 1 THEN 'Sin Capturar'
@@ -868,10 +870,13 @@ export const getReporteAccionesEducativas = async (filters) => {
       COALESCE(c.G_prefiero_no_decirlo_5, 0) AS pnd_5,
       COALESCE(c.G_prefiero_no_decirlo_6, 0) AS pnd_6,
       (COALESCE(c.G_prefiero_no_decirlo_1, 0) + COALESCE(c.G_prefiero_no_decirlo_2, 0) + COALESCE(c.G_prefiero_no_decirlo_3, 0) + COALESCE(c.G_prefiero_no_decirlo_4, 0) + COALESCE(c.G_prefiero_no_decirlo_5, 0) + COALESCE(c.G_prefiero_no_decirlo_6, 0)) AS total_pnd,
-      -- Expediente
-      CASE WHEN c.formato_registro_accion_pdf IS NOT NULL THEN 'SI' ELSE 'NO' END AS tiene_registro,
-      CASE WHEN c.evidencia_fotografia IS NOT NULL THEN 'SI' ELSE 'NO' END AS tiene_foto,
-      CASE WHEN c.encuesta_satisfaccion_pdf IS NOT NULL THEN 'SI' ELSE 'NO' END AS tiene_encuestas_pdf,
+      -- Expediente (F1, EF, ES + encuestas registradas en sistema)
+      CASE WHEN NULLIF(LTRIM(RTRIM(c.formato_registro_accion_pdf)), '') IS NOT NULL THEN 'SI' ELSE 'NO' END AS tiene_registro,
+      CASE WHEN NULLIF(LTRIM(RTRIM(c.evidencia_fotografia)), '') IS NOT NULL THEN 'SI' ELSE 'NO' END AS tiene_foto,
+      CASE WHEN NULLIF(LTRIM(RTRIM(c.encuesta_satisfaccion_pdf)), '') IS NOT NULL THEN 'SI' ELSE 'NO' END AS tiene_encuestas_pdf,
+      NULLIF(LTRIM(RTRIM(c.formato_registro_accion_pdf)), '') AS archivo_registro,
+      NULLIF(LTRIM(RTRIM(c.evidencia_fotografia)), '') AS archivo_foto,
+      NULLIF(LTRIM(RTRIM(c.encuesta_satisfaccion_pdf)), '') AS archivo_encuestas_pdf,
       (SELECT COUNT(*) FROM encuestas e WHERE e.id_acciones_educativas = ae.id_acciones_educativas) AS total_encuestas_sistema
     FROM acciones_educativas ae
     LEFT JOIN usuarios u ON ae.id_usuario = u.id_usuario
@@ -881,7 +886,7 @@ export const getReporteAccionesEducativas = async (filters) => {
     LEFT JOIN cat_demarcacion cd ON ae.id_demarcacion = cd.id_demarcacion
     LEFT JOIN captura c ON ae.id_acciones_educativas = c.id_acciones_educativas
     WHERE ${whereClauses.join(' AND ')}
-    ORDER BY COALESCE(u.id_distrito, 1), ae.id_acciones_educativas DESC
+    ORDER BY ISNULL(u.id_distrito, 0), ae.id_acciones_educativas DESC
   `
 
   const res = await req.query(query)
@@ -928,10 +933,10 @@ export const getReporteEncuestas = async (filters) => {
 
   if (Number(filters.permiso) < 2) {
     req.input('distritoPermiso', sql.Int, Number(filters.idsede || 1))
-    whereClauses.push('(COALESCE(u.id_distrito, 1) = @distritoPermiso)')
+    whereClauses.push('(ISNULL(u.id_distrito, 0) = @distritoPermiso)')
   } else if (filters.distrito && Number(filters.distrito) > 0) {
     req.input('distrito', sql.Int, Number(filters.distrito))
-    whereClauses.push('(COALESCE(u.id_distrito, 1) = @distrito)')
+    whereClauses.push('(ISNULL(u.id_distrito, 0) = @distrito)')
   }
 
   if (filters.fechaInic && filters.fechaFin) {
@@ -947,12 +952,12 @@ export const getReporteEncuestas = async (filters) => {
     SELECT 
       e.id_encuestas,
       e.folio_encuesta,
-      e.folio_accion_educativa,
+      COALESCE(NULLIF(LTRIM(RTRIM(ae.folio_accion_educativa)), ''), NULLIF(LTRIM(RTRIM(e.folio_accion_educativa)), ''), 'Sin folio') AS folio_accion_educativa,
       e.consecutivo_encuesta,
-      COALESCE(u.id_distrito, 1) AS id_distrito,
+      ISNULL(u.id_distrito, 0) AS id_distrito,
       COALESCE(cat.nombre_accion, 'Acción Educativa') AS nombre_accion,
       COALESCE(cat.color, '#6B2D8B') AS color_accion,
-      CONVERT(VARCHAR(10), ae.fecha_programada, 120) AS fecha_accion,
+      COALESCE(CONVERT(VARCHAR(10), cap.fecha_realizacion_accion, 120), CONVERT(VARCHAR(10), ae.fecha_programada, 120), '—') AS fecha_accion,
       e.p1_edad_persona_asistente AS edad,
       CASE e.id_genero
         WHEN 1 THEN 'Mujer'
@@ -973,10 +978,16 @@ export const getReporteEncuestas = async (filters) => {
       END AS nivel_satisfaccion
     FROM encuestas e
     LEFT JOIN acciones_educativas ae ON e.id_acciones_educativas = ae.id_acciones_educativas
+    OUTER APPLY (
+      SELECT TOP 1 c.fecha_realizacion_accion
+      FROM captura c
+      WHERE c.id_acciones_educativas = ae.id_acciones_educativas
+      ORDER BY c.id_captura DESC
+    ) cap
     LEFT JOIN usuarios u ON ae.id_usuario = u.id_usuario
     LEFT JOIN cat_acciones cat ON ae.id_accion = cat.id_accion
     WHERE ${whereClauses.join(' AND ')}
-    ORDER BY COALESCE(u.id_distrito, 1), e.id_encuestas DESC
+    ORDER BY ISNULL(u.id_distrito, 0), e.id_encuestas DESC
   `
 
   const res = await req.query(query)
@@ -1010,7 +1021,7 @@ export const getReporteEncuestas = async (filters) => {
   }
 
   return {
-    titulo: 'Reporte de Encuestas de Satisfacción 2027',
+    titulo: 'Reporte de Encuestas de Satisfacción',
     registros,
     resumen
   }
