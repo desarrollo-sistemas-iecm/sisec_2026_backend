@@ -102,7 +102,9 @@ export const generarReporte = async (req, res, next) => {
     const meta = {
       fechaInic: filtros.fechaInic,
       fechaFin: filtros.fechaFin,
-      distrito: filtros.distrito > 0 ? `Distrito ${filtros.distrito}` : null
+      distrito: permiso < 2
+        ? (idsede === 0 ? 'CEN' : `DD${String(idsede).padStart(2, '0')}`)
+        : (filtros.distrito > 0 ? `DD${String(filtros.distrito).padStart(2, '0')}` : null)
     }
 
     const hoy = new Date()
@@ -121,7 +123,7 @@ export const generarReporte = async (req, res, next) => {
         })
       }
       const workbook = await generarExcelAcciones(titulo, registros, meta)
-      const fileName = `Reporte_Acciones_Educativas_2027_${fechaStamp}.xlsx`
+      const fileName = `Reporte_Acciones_Educativas_${fechaStamp}.xlsx`
 
       res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
       res.setHeader('Content-Disposition', `attachment; filename="${fileName}"`)
@@ -139,7 +141,7 @@ export const generarReporte = async (req, res, next) => {
         })
       }
       const workbook = await generarExcelEncuestas(titulo, registros, meta)
-      const fileName = `Reporte_Encuestas_Satisfaccion_2027_${fechaStamp}.xlsx`
+      const fileName = `Reporte_Encuestas_Satisfaccion_${fechaStamp}.xlsx`
 
       res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
       res.setHeader('Content-Disposition', `attachment; filename="${fileName}"`)

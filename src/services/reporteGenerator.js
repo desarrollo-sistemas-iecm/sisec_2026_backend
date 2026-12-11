@@ -244,17 +244,17 @@ export const generarExcelAcciones = async (titulo, registros, meta = {}) => {
 
   // Row 4: Columnas Específicas (incluye TODOS los datos de Programación + 5 identidades con 6 edades y total c/u)
   const colNames = [
-    '#', 'Folio Oficial', 'id_accion_educativa', 'Distrito', 'Con Convenio', 'Clave', 'Acción Educativa', 'Vertiente',
+    '#', 'Folio Oficial', 'id_accion_educativa', 'Distrito', 'Convenio con Alcaldía', 'Clave', 'Acción Educativa', 'Vertiente',
     'Tipo de Institución', 'Institución / Espacio', 'Calle y Número', 'Colonia', 'Demarcación (Alcaldía)', 'C.P.',
-    'Grupo / Población Atendida', 'Contacto Enlace', 'Teléfono Contacto', 'Aforo Estimado', 'Personal Comisionado',
-    'Modalidad', 'Fecha Programada', 'Fecha Realización', 'Hora Programada', 'Duración Real', 'Estado',
+    'Grupo / Población Atendida', 'Contacto Enlace', 'Teléfono Contacto', 'Aforo Estimado', 'Persona que Atenderá el Compromiso',
+    'Modalidad', 'Fecha Programada', 'Fecha Realización', 'Hora Inicio', 'Hora Fin', 'Estado',
     '0-5', '6-11', '12-17', '18-29', '30-59', '60+', 'Total M',
     '0-5', '6-11', '12-17', '18-29', '30-59', '60+', 'Total H',
     '0-5', '6-11', '12-17', '18-29', '30-59', '60+', 'Total NB',
     '0-5', '6-11', '12-17', '18-29', '30-59', '60+', 'Total Otro',
     '0-5', '6-11', '12-17', '18-29', '30-59', '60+', 'Total PND',
     'Total Asistentes',
-    'Formato Registro', 'Evidencia Foto', 'Encuestas PDF', 'Encuestas Sistema'
+    'Formato Registro (F1)', 'Evidencia Fotográfica (EF)', 'Encuestas PDF (ES)', 'Encuestas Sistema'
   ]
 
   const filaCab = worksheet.addRow(colNames)
@@ -298,11 +298,15 @@ export const generarExcelAcciones = async (titulo, registros, meta = {}) => {
     ]
     popValues.forEach((v, i) => { popSums[i] += v })
 
+    const distritoCode = Number(r.id_distrito || 0) === 0
+      ? 'CEN'
+      : `DD${String(r.id_distrito).padStart(2, '0')}`
+
     const rowValues = [
       r.num,
       r.folio_accion_educativa,
       r.id_acciones_educativas,
-      `DD${String(r.id_distrito).padStart(2, '0')}`,
+      distritoCode,
       r.con_convenio_texto || 'NO',
       r.clave_accion || '—',
       r.nombre_accion,
@@ -321,8 +325,8 @@ export const generarExcelAcciones = async (titulo, registros, meta = {}) => {
       r.modalidad_texto,
       r.fecha_programada || '—',
       r.fecha_realizacion || '—',
-      r.hora_programada || '—',
-      r.duracion_real || '—',
+      r.hora_inicio || r.hora_programada || '—',
+      r.hora_fin || r.duracion_real || '—',
       r.estado_texto,
       ...popValues,
       r.tiene_registro, r.tiene_foto, r.tiene_encuestas_pdf, r.total_encuestas_sistema
@@ -433,8 +437,9 @@ export const generarExcelAcciones = async (titulo, registros, meta = {}) => {
     const headLen = (colNames[idx] || '').length
     col.width = idx >= 25 && idx <= 59 ? Math.max(headLen + 2, 8) : Math.max(headLen + 3, 11)
   })
-  worksheet.getColumn(2).width = 22  // Folio Oficial
+  worksheet.getColumn(2).width = 26  // Folio Oficial (F0010-DD01-AE17-251126)
   worksheet.getColumn(3).width = 19  // id_accion_educativa
+  worksheet.getColumn(5).width = 20  // Convenio con Alcaldía
   worksheet.getColumn(6).width = 11  // Clave
   worksheet.getColumn(7).width = 38  // Acción Educativa
   worksheet.getColumn(8).width = 24  // Vertiente
@@ -446,9 +451,12 @@ export const generarExcelAcciones = async (titulo, registros, meta = {}) => {
   worksheet.getColumn(15).width = 26 // Grupo / Población Atendida
   worksheet.getColumn(16).width = 24 // Contacto Enlace
   worksheet.getColumn(17).width = 16 // Teléfono Contacto
-  worksheet.getColumn(19).width = 32 // Personal Comisionado
+  worksheet.getColumn(19).width = 34 // Persona que Atenderá el Compromiso
   worksheet.getColumn(25).width = 15 // Estado
   worksheet.getColumn(61).width = 15 // Total Asistentes
+  worksheet.getColumn(62).width = 22 // Formato Registro (F1)
+  worksheet.getColumn(63).width = 25 // Evidencia Fotográfica (EF)
+  worksheet.getColumn(64).width = 20 // Encuestas PDF (ES)
 
   return workbook
 }
@@ -477,12 +485,18 @@ export const generarExcelEncuestas = async (titulo, registros, meta = {}) => {
   cellTit.alignment = { horizontal: 'center', vertical: 'middle' }
   worksheet.getRow(1).height = 28
 
-  // Row 2: Metadata
+  // Row 2: Metadata (incluye ámbito y desglose de los 5 géneros)
   worksheet.mergeCells(2, 1, 2, totalCols)
   const cellMeta = worksheet.getCell('A2')
   const ahora = new Date().toLocaleString('es-MX', { timeZone: 'America/Mexico_City' })
   const periodo = meta.fechaInic ? `Periodo: ${meta.fechaInic} al ${meta.fechaFin || meta.fechaInic}  |  ` : ''
-  cellMeta.value = `${periodo}Generado el: ${ahora}  |  Total encuestas: ${registros.length}`
+  const distritoInfo = meta.distrito ? `Distrito: ${meta.distrito}  |  ` : 'Ámbito: Todos los Distritos  |  '
+  const cMuj = registros.filter(r => r.genero === 'Mujer').length
+  const cHom = registros.filter(r => r.genero === 'Hombre').length
+  const cNb = registros.filter(r => r.genero === 'No binario').length
+  const cOtro = registros.filter(r => r.genero === 'Otro').length
+  const cPnd = registros.filter(r => r.genero === 'Prefiero no decirlo').length
+  cellMeta.value = `${distritoInfo}${periodo}Generado el: ${ahora}  |  Total encuestas: ${registros.length}  |  Mujeres: ${cMuj} · Hombres: ${cHom} · No binario: ${cNb} · Otro: ${cOtro} · Prefiero no decirlo: ${cPnd}`
   cellMeta.font = { italic: true, size: 9, color: { argb: 'FF475569' }, name: 'Calibri' }
   cellMeta.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF1F5F9' } }
   cellMeta.alignment = { horizontal: 'center', vertical: 'middle' }
@@ -537,13 +551,17 @@ export const generarExcelEncuestas = async (titulo, registros, meta = {}) => {
     sumP8 += (r.p8 || 0)
     sumProm += Number(r.promedio_satisfaccion || 0)
 
+    const distritoCode = Number(r.id_distrito || 0) === 0
+      ? 'CEN'
+      : `DD${String(r.id_distrito).padStart(2, '0')}`
+
     const row = worksheet.addRow([
       r.folio_accion_educativa,
-      `DD${String(r.id_distrito).padStart(2, '0')}`,
+      distritoCode,
       r.nombre_accion,
       r.fecha_accion,
       r.folio_encuesta,
-      r.consecutivo_encuesta,
+      String(r.consecutivo_encuesta || 1).padStart(3, '0'),
       r.edad,
       r.genero,
       r.fecha_registro,
@@ -606,8 +624,8 @@ export const generarExcelEncuestas = async (titulo, registros, meta = {}) => {
     col.width = Math.max(headLen + 3, 12)
   })
   worksheet.getColumn(3).width = 38 // Nombre Acción
-  worksheet.getColumn(1).width = 22 // Folio Acción
-  worksheet.getColumn(5).width = 22 // Folio Encuesta
+  worksheet.getColumn(1).width = 26 // Folio Acción (F0010-DD01-AE17-251126)
+  worksheet.getColumn(5).width = 23 // Folio Encuesta (ES-DD12-F0001-001)
 
   return workbook
 }
